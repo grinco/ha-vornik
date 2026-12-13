@@ -39,6 +39,9 @@ jobs:
           else
             pip install -q --upgrade pytest-homeassistant-custom-component
           fi
+          # The LLM helper imports the conversation component (hassil, intents); take its
+          # requirements from its manifest.
+          pip install -q $(python3 -c "import json, os, homeassistant as h; print(' '.join(json.load(open(os.path.join(os.path.dirname(h.__file__), 'components', 'conversation', 'manifest.json')))['requirements']))")
           python3 -c "import homeassistant.const as c; print('Home Assistant', c.__version__)"
       - name: tests
         run: python3 -m pytest -q

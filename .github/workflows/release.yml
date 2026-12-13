@@ -22,6 +22,9 @@ jobs:
       - name: tests pass on the tagged commit
         run: |
           pip install -q pytest-homeassistant-custom-component==0.13.375
+          # The LLM helper imports the conversation component (hassil, intents); take its
+          # requirements from its manifest.
+          pip install -q $(python3 -c "import json, os, homeassistant as h; print(' '.join(json.load(open(os.path.join(os.path.dirname(h.__file__), 'components', 'conversation', 'manifest.json')))['requirements']))")
           python3 scripts/mutate.py
           python3 -m pytest -q
       - name: publish the release
