@@ -1,0 +1,47 @@
+name: CI
+on:
+  push:
+  pull_request:
+  # Weekly against the newest Home Assistant: the integration uses the LLM helper API.
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+
+jobs:
+  hassfest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: home-assistant/actions/hassfest@master
+
+  hacs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: hacs/action@main
+        with:
+          category: integration
+
+  tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ha: [pinned, latest]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - name: install Home Assistant test harness (${{ matrix.ha }})
+        run: |
+          if [ "${{ matrix.ha }}" = pinned ]; then
+            pip install -q pytest-homeassistant-custom-component==0.13.375   # Home Assistant 2026.10.4
+          else
+            pip install -q --upgrade pytest-homeassistant-custom-component
+          fi
+          python3 -c "import homeassistant.const as c; print('Home Assistant', c.__version__)"
+      - name: tests
+        run: python3 -m pytest -q
+      - name: mutation check (each reintroduced bug turns a test red)
+        if: matrix.ha == 'pinned'
+        run: python3 scripts/mutate.py

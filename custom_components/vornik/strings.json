@@ -1,0 +1,52 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Vornik",
+        "description": "How Home Assistant signs in to Vornik.",
+        "menu_options": {
+          "api_key": "A companion key on the local network (recommended)",
+          "oauth": "Sign in through Vornik's public address"
+        }
+      },
+      "pick_implementation": {
+        "title": "Pick the Vornik client"
+      },
+      "api_key": {
+        "title": "Vornik companion key",
+        "description": "Vornik's MCP address on the local network, and a key minted with vornikctl companion: memory read and write on the household project, no workflows.",
+        "data": {
+          "url": "MCP address",
+          "api_key": "Companion key"
+        }
+      },
+      "oauth": {
+        "title": "Vornik sign-in",
+        "description": "The address of Vornik's MCP endpoint. You choose the project on Vornik's sign-in page.",
+        "data": {
+          "url": "MCP address"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Vornik did not answer at that address.",
+      "invalid_auth": "Vornik refused that key."
+    },
+    "abort": {
+      "missing_credentials": "Add the Vornik client under Application credentials first.",
+      "missing_configuration": "Add the Vornik client under Application credentials first.",
+      "oauth_error": "Vornik refused the sign-in.",
+      "authorize_url_timeout": "Vornik's sign-in page did not answer in time.",
+      "already_configured": "That key is already set up."
+    },
+    "create_entry": {
+      "default": "Signed in to Vornik."
+    }
+  },
+  "issues": {
+    "not_memory_key": {
+      "title": "Vornik entry {title} is not a memory key",
+      "description": "The key in this entry is not offered both recall and remember, or it does not belong to the {project} project, so Lara has no Vornik memory. Remove the entry and set it up again with a memory key on {project}."
+    }
+  }
+}
