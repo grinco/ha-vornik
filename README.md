@@ -59,8 +59,11 @@ result when it is done. A work key is offered `delegate`, `status`, `result` and
 no memory tools. It may be an ordinary companion key, which sends your words as the prompt, or a
 broker key, which sends them as the workflow's one text input.
 
-1. Mint a key on the work project, and list the Home Assistant host in that project's
-   `companion_push.allowed_cidrs`. Vornik posts to Home Assistant's webhook when a task ends.
+1. Mint a key on the work project. Vornik posts to Home Assistant's webhook when a task ends,
+   at the address the **Where Vornik sends results** option names: the internal URL (Vornik
+   must reach it, and the project must list it in `companion_push.allowed_cidrs`) or the
+   external `https` URL. Home Assistant also reads each open task's status every 5 minutes,
+   in case a push is lost.
 2. Add it as a second Vornik entry (*A companion key on the local network*).
 3. In the entry's options, turn on **The assistant may start work** and pick at least one phone. The
    rest is optional:
@@ -90,7 +93,7 @@ It registers four tools:
 - A task that waits for you in Vornik is told to the phones, and told again after 72 hours.
 - A task still running after 6 hours is cancelled.
 - A workflow that can write (one that declares `proposes`) is never started and never offered.
-- Home Assistant needs an internal URL, which Vornik must be able to reach.
+- Home Assistant needs the URL the push option names: internal, or external over `https`.
 
 ## Development
 

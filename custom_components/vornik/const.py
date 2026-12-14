@@ -19,4 +19,7 @@ CONF_WORKFLOWS = "workflows"
 CONF_PHONE_ONLY = "phone_only"
 CONF_DEFAULT_WORKFLOW = "default_workflow"
 CONF_TASKS_PER_DAY = "tasks_per_day"
+CONF_PUSH_URL = "push_url"
+PUSH_INTERNAL = "internal"
+PUSH_EXTERNAL = "external"
 WORK_TOOLS = frozenset({"delegate", "status", "result", "catalog"})

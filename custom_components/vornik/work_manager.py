@@ -1,6 +1,6 @@
 """Stage 2's runtime: the task map, the webhook, the timer and delivery (design §15.2, §7).
 
-Mode P only (push, plus the hourly `status` read of every entry that holds a task id);
+Mode P only (push, plus a `status` read every 5 minutes of every open entry that holds a task id);
 mode L waits for vornik-enterprise#1110.
 """
 
@@ -32,10 +32,12 @@ from .const import (
     CONF_NIGHT_ENTITY,
     CONF_PHONE_ONLY,
     CONF_PHONES,
+    CONF_PUSH_URL,
     CONF_TASKS_PER_DAY,
     CONF_WORK_DEVICES,
     CONF_WORKFLOWS,
     DOMAIN,
+    PUSH_EXTERNAL,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -100,7 +102,7 @@ class WorkManager:
         await self.async_refresh_catalog()
         webhook.async_register(
             self.hass, DOMAIN, "Vornik work", self.webhook_id, self._handle_webhook,
-            local_only=True, allowed_methods=["POST"],
+            local_only=not self._external, allowed_methods=["POST"],
         )
         self._unsubs.append(lambda: webhook.async_unregister(self.hass, self.webhook_id))
         self._unsubs.append(async_track_time_interval(self.hass, self._interval, TICK))
@@ -163,6 +165,12 @@ class WorkManager:
 
     # ------------------------------------------------------------ start_work
 
+    @property
+    def _external(self) -> bool:
+        """True when pushes go to Home Assistant's external URL. The webhook then accepts POSTs
+        from any address; each is acted on only with the bearer token of an open entry."""
+        return self.opts.get(CONF_PUSH_URL) == PUSH_EXTERNAL
+
     async def async_start_work(self, request: Any, workflow: Any, device_id: str | None) -> str:
         answer = await self._start_work(request, workflow, device_id)
         if isinstance(answer, _MaybeStarted):
@@ -196,10 +204,15 @@ class WorkManager:
         else:
             args["prompt"] = text
         try:
-            url = get_url(self.hass, allow_external=False, allow_cloud=False, prefer_external=False)
+            if self._external:
+                url = get_url(self.hass, allow_internal=False, allow_ip=False, allow_cloud=False,
+                              require_ssl=True, prefer_external=True)
+            else:
+                url = get_url(self.hass, allow_external=False, allow_cloud=False, prefer_external=False)
         except NoURLAvailableError:
-            _LOGGER.warning("No internal URL for Vornik's push; set one in Home Assistant's network settings")
-            return "I can't start work: Home Assistant has no local address for Vornik to answer."
+            where = "external" if self._external else "internal"
+            _LOGGER.warning("No %s URL for Vornik's push; set one in Home Assistant's network settings", where)
+            return f"I can't start work: Home Assistant has no {where} address for Vornik to answer."
         async with self._lock:
             today = dt_util.now().date().isoformat()
             if self._day != today:
@@ -227,9 +240,9 @@ class WorkManager:
         tid = answer.get("task_id")
         if answer.get("push") not in (None, "registered"):
             _LOGGER.warning(
-                "Vornik answered push %s for %s (task %s): its result waits for the hourly read. "
-                "Check companion_push.allowed_cidrs on the project",
+                "Vornik answered push %s for %s (task %s): its result waits for the 5-minute read.%s",
                 answer.get("push"), entry.run_ref[:8], tid,
+                "" if self._external else " Check companion_push.allowed_cidrs on the project",
             )
         async with self._lock:
             if isinstance(tid, str) and tid and entry.state == work.PENDING:
@@ -326,24 +339,32 @@ class WorkManager:
     async def _handle_webhook(self, hass: HomeAssistant, webhook_id: str, request: web.Request) -> web.Response:
         auth = request.headers.get("Authorization", "")
         token = auth[7:] if auth.startswith("Bearer ") else ""
+        if self._holder(token) is None:
+            _LOGGER.debug("work: push dropped (no open entry)")
+            return web.Response(status=200)  # no open entry holds this token: do not decode the body
         try:
             body = await request.json()
         except ValueError:
             body = {}
         try:
             await self.async_push(token, body if isinstance(body, dict) else {})
-        except Exception:  # noqa: BLE001 - the push is only a prompt; the hourly read follows up
+        except Exception:  # noqa: BLE001 - the push is only a prompt; the 5-minute read follows up
             _LOGGER.exception("work: push handling failed")
         return web.Response(status=200)
 
-    async def async_push(self, token: str, body: dict[str, Any]) -> None:
-        now = _now()
+    def _holder(self, token: str) -> work.Entry | None:
+        """The open entry whose push token this is, comparing every entry in constant time."""
         found = None
         for e in self.entries.values():
             if token and hmac.compare_digest(e.push_token, token):
                 found = e
-        if found is None or work.is_final(found, now):
-            _LOGGER.info("work: push dropped (no open entry)")
+        return None if found is None or work.is_final(found, _now()) else found
+
+    async def async_push(self, token: str, body: dict[str, Any]) -> None:
+        now = _now()
+        found = self._holder(token)
+        if found is None:
+            _LOGGER.debug("work: push dropped (no open entry)")
             return
         e = found
         tid = body.get("task_id") if isinstance(body.get("task_id"), str) else None

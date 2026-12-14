@@ -23,11 +23,10 @@ This file holds the current state, the rules, and what comes next, in order.
   latency gate passed on 2026-12-14 (n = 40 a column, no measurable rise: p90 1792 ms memory
   only, 1139 ms with work; median +70 ms). A typed request ran `quick-research`, and its result
   reached the phones. Device-filter and day-bound refusals were seen live, with no Vornik call.
-- **Open: Vornik's completion push does not arrive.** No packet reached Home Assistant's
-  port from Vornik's network, so the first result came only at a status read. 0.3.1 logs
-  Vornik's `push` answer; start one task and read the log to tell a refused push (fix
-  `companion_push.allowed_cidrs`) from one that is accepted but not delivered (a Vornik or
-  network issue).
+- **The push could not reach Home Assistant** on the reference install: Vornik's host has no
+  route to Home Assistant's LAN address (10 attempts timed out). 0.3.1 adds the option to push
+  to the external `https` URL, and reads each open task's status every 5 minutes as a backstop
+  (hourly before). The option's change was reviewed in three rounds, the last GREEN.
 - **Stage 3** is outlined only (`docs/design.md` §8). It waits on vornik-enterprise #1114
   (labelled `release:next`) and #1115.
 
@@ -73,7 +72,7 @@ that every row's original text is present exactly once before committing.
    while listing models, so its LLM APIs are changed as a config subentry update.
 3. **Prove stage 2 done**, on the reference install. Done: a typed request delivered to the
    phones; refusals by device filter and day bound. Left:
-   - fix the push (above), then a request with no status read in between;
+   - with `push_url` external, a request delivered by its push, well inside 5 minutes;
    - a request spoken at a satellite runs a research workflow, and its result is announced in
      that room;
    - started at night, the result is held and released by the hold rules;

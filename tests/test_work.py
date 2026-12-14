@@ -398,16 +398,18 @@ async def test_satellite_down_goes_to_the_phone(hass: HomeAssistant, house, hass
     assert house["announce"] == [] and len(house["phone"]) == 1 and e.state == "delivered"
 
 
-async def test_lost_push_is_found_by_the_hourly_status_read(hass: HomeAssistant, house, freezer) -> None:
+async def test_lost_push_is_found_by_the_five_minute_status_read(hass: HomeAssistant, house, freezer) -> None:
+    # Operator, 2026-12-14: the push is the path; a status read every 5 minutes covers a push
+    # lost to maintenance or an outage.
     fake = FakeWork()
     entry = await setup_entry(hass, fake, options=OPTIONS)
     await _start(hass, entry)
     [e] = _mgr(entry).entries.values()
     fake.finish("task_1")
-    freezer.tick(timedelta(minutes=59))
+    freezer.tick(timedelta(minutes=4, seconds=58))
     await _mgr(entry).async_tick()
     assert house["announce"] == []
-    freezer.tick(timedelta(minutes=2))
+    freezer.tick(timedelta(seconds=3))
     await _mgr(entry).async_tick()
     assert len(house["announce"]) == 1 and e.state == "delivered"
 
@@ -852,3 +854,80 @@ async def test_a_refusal_worded_like_a_start_is_still_not_a_start(
     await _start(hass, entry)
     answer = await _start(hass, entry)
     assert answer == "Not started: Started: nothing more today."
+
+
+@pytest.mark.parametrize(
+    ("push_url", "url", "local_only"),
+    [("internal", "http://ha.invalid:8123", True), ("external", "https://ha.example", False)],
+)
+async def test_push_address_is_a_choice(hass: HomeAssistant, house, push_url, url, local_only) -> None:
+    # Live, Vornik's host could not reach Home Assistant's LAN address; the public one it can.
+    # Through a public URL the caller is not local, so only the per-task token guards the hook.
+    hass.config.external_url = "https://ha.example"
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options={**OPTIONS, "push_url": push_url})
+    await _start(hass, entry)
+    [args] = fake.delegations()
+    hook = _mgr(entry).webhook_id
+    assert args["notify"]["url"] == f"{url}/api/webhook/{hook}"
+    assert hass.data["webhook"][hook].local_only is local_only
+
+
+@pytest.mark.parametrize("external_url", [None, "http://ha.example"], ids=["none", "no TLS"])
+async def test_external_push_without_an_external_url_starts_nothing(
+    hass: HomeAssistant, house, external_url
+) -> None:
+    # The token travels in the push: over the internet only with TLS.
+    hass.config.external_url = external_url
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options={**OPTIONS, "push_url": "external"})
+    answer = await _start(hass, entry)
+    assert answer.startswith("Not started: ") and "external" in answer
+    assert not fake.delegations()
+
+
+async def test_options_offer_the_push_address(hass: HomeAssistant, house) -> None:
+    entry = await setup_entry(hass, FakeWork())
+    flow = await hass.config_entries.options.async_init(entry.entry_id)
+    schema = flow["data_schema"].schema
+    key = next(k for k in schema if str(k) == "push_url")
+    assert schema[key].config["options"] == ["internal", "external"]
+    assert key.default() == "internal"
+
+
+async def test_changing_the_push_address_re_registers_the_hook(hass: HomeAssistant, house) -> None:
+    # Review 2026-12-14 B1: the option must take effect at once, in both directions.
+    hass.config.external_url = "https://ha.example"
+    entry = await setup_entry(hass, FakeWork(), options=OPTIONS)
+    hook = _mgr(entry).webhook_id
+    assert hass.data["webhook"][hook].local_only is True
+    for choice, local in (("external", False), ("internal", True)):
+        flow = await hass.config_entries.options.async_init(entry.entry_id)
+        await hass.config_entries.options.async_configure(
+            flow["flow_id"], {**OPTIONS, "push_url": choice})
+        await hass.async_block_till_done()
+        assert _mgr(entry).webhook_id == hook  # tasks already running keep their URL's path
+        assert hass.data["webhook"][hook].local_only is local
+
+
+async def test_a_stranger_is_answered_before_the_body_is_read(
+    hass: HomeAssistant, house, hass_client_no_auth, caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Review 2026-12-14 M3: with the external URL the hook is public; a caller without an open
+    # entry's token costs no parsing and no INFO line.
+    entry = await setup_entry(hass, FakeWork(), options=OPTIONS)
+    client = await hass_client_no_auth()
+    await _start(hass, entry)
+    reads: list[dict] = []
+
+    async def spy(token: str, body: dict) -> None:
+        reads.append(body)
+
+    monkeypatch.setattr(_mgr(entry), "async_push", spy)
+    caplog.set_level("INFO")
+    for headers in ({}, {"Authorization": "Bearer " + "0" * 64}):
+        resp = await client.post(f"/api/webhook/{_mgr(entry).webhook_id}", data=b"x" * 1000, headers=headers)
+        assert resp.status == 200
+    assert not [r for r in caplog.records if r.levelname == "INFO" and "push dropped" in r.getMessage()]
+    assert reads == []

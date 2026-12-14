@@ -24,7 +24,7 @@ GIVE_UP = 6 * 3600.0
 UNCONFIRMED_FINAL = 24 * 3600.0
 WAITING_RENOTICE = 72 * 3600.0
 DROP = 30 * 24 * 3600.0
-STATUS_EVERY = 3600.0
+STATUS_EVERY = 300.0  # a backstop for a lost push (operator, 2026-12-14)
 MORNING = time(9, 0)
 
 # Every state an entry can hold (design §7's table, rev 46's `waiting`).

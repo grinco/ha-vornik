@@ -66,7 +66,11 @@
           "workflows": "Workflows the assistant may start (none: all)",
           "phone_only": "Workflows whose results are never spoken",
           "default_workflow": "Default workflow",
-          "tasks_per_day": "Most tasks started a day"
+          "tasks_per_day": "Most tasks started a day",
+          "push_url": "Where Vornik sends results"
+        },
+        "data_description": {
+          "push_url": "Internal: Home Assistant's address on your network; Vornik must be able to reach it. External: Home Assistant's external URL, over https. This opens the webhook to callers from any address; a push is then accepted only with its task's secret token."
         }
       }
     },
@@ -75,6 +79,14 @@
     },
     "abort": {
       "not_work_key": "This entry holds a memory key. Work needs a second entry with a work key."
+    }
+  },
+  "selector": {
+    "push_url": {
+      "options": {
+        "internal": "Internal URL",
+        "external": "External URL"
+      }
     }
   }
 }

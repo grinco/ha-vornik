@@ -25,6 +25,7 @@ from .const import (
     CONF_NIGHT_ENTITY,
     CONF_PHONE_ONLY,
     CONF_PHONES,
+    CONF_PUSH_URL,
     CONF_TASKS_PER_DAY,
     CONF_TOKEN_URL,
     CONF_URL,
@@ -33,6 +34,8 @@ from .const import (
     CONF_WORKFLOWS,
     DOMAIN,
     MCP_PATH,
+    PUSH_EXTERNAL,
+    PUSH_INTERNAL,
 )
 from .work import DAY_BOUND
 
@@ -214,6 +217,12 @@ class VornikOptionsFlow(OptionsFlow):
                 options=[selector.SelectOptionDict(value=w, label=w) for w in workflows],
                 mode=selector.SelectSelectorMode.DROPDOWN,
             )),
+            probatio.Optional(CONF_PUSH_URL, default=current.get(CONF_PUSH_URL, PUSH_INTERNAL)): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=[PUSH_INTERNAL, PUSH_EXTERNAL], translation_key=CONF_PUSH_URL,
+                    mode=selector.SelectSelectorMode.LIST,
+                )
+            ),
             probatio.Optional(
                 CONF_TASKS_PER_DAY, default=current.get(CONF_TASKS_PER_DAY, DAY_BOUND)
             ): selector.NumberSelector(selector.NumberSelectorConfig(

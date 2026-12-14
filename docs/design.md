@@ -195,6 +195,7 @@ Set on the work key's entry:
 | `phone_only`: workflows whose results are never spoken | none |
 | `default_workflow` | none: the only usable workflow, or the assistant asks |
 | `tasks_per_day` | 20, counted per entry, reset at local midnight |
+| `push_url`: where Vornik sends the push, `internal` or `external` (0.3.1) | `internal` |
 
 Changing an option reloads the entry.
 
@@ -251,8 +252,10 @@ integration acts on what it reads, never on the state in the push.
 
 **The minute timer:**
 
-- **Open entries:** every `running` or `waiting` entry with a task id is read with `status` each
-  hour, and at start-up.
+- **Open entries:** every `running` or `waiting` entry with a task id is read with `status` every
+  5 minutes, and at start-up. The read is a backstop for a lost push: maintenance, an outage,
+  the network (operator, 2026-12-14; hourly before 0.3.1). It needs a task id, so a `pending`
+  entry is not read: that case is mode L, below.
 - **The 6 h give-up:** a `running` entry is given up 6 h after its clock started, which is at
   the start or at the end of its last wait. The integration calls `cancel` (best effort) and
   delivers "The <label> didn't finish in time." A `waiting` entry is exempt.
@@ -264,7 +267,7 @@ integration acts on what it reads, never on the state in the push.
 **Rules that keep it safe:**
 
 - **No overlap:** ticks never overlap, and one read or delivery runs per entry at a time. An
-  entry that is busy is skipped; the next minute or the next hourly read picks it up.
+  entry that is busy is skipped; the next minute or the next 5-minute read picks it up.
 - **Errors stay contained:** errors are caught at the webhook, at the timer and per entry.
 - **Saved before told:** a transition is saved before the phones are told of it.
 - **A failed read changes nothing:** a failed `status` read leaves the entry as it was.
@@ -315,16 +318,31 @@ re-attempt it.
 ### 6.6 The webhook
 
 The webhook is Home Assistant's webhook component: one id of 256 random bits per entry, kept
-in the store, POST only, `local_only`.
+in the store, POST only.
 
-- **The URL** Vornik is given is Home Assistant's internal URL. Without one, `start_work`
-  refuses and says why.
-- **Vornik's side:** the work project must list the Home Assistant host in
-  `companion_push.allowed_cidrs`. Vornik refuses loopback.
+- **The URL** Vornik is given depends on `push_url`:
+  - **`internal`:** Home Assistant's internal URL, and the webhook is `local_only`. Vornik's
+    host must be able to reach that address, and the work project must list it in
+    `companion_push.allowed_cidrs`; Vornik refuses loopback.
+  - **`external`:** Home Assistant's external URL, which must be `https`. A request through a
+    proxy or tunnel carries the caller's public address, so the webhook then accepts callers
+    from any address. Two things guard it: its random id, and the per-task bearer token below.
+    `companion_push.allowed_cidrs` is not needed for a public address. Added in 0.3.1, after the
+    reference install's Vornik host could not reach Home Assistant's LAN address at all.
+  - Without the URL it needs, `start_work` refuses and says which one is missing.
+  - **A task keeps the URL it was started with.** Changing the option reloads the entry. The
+    unload removes the webhook; setup registers the same webhook id again under the new rule
+    once it completes, which needs Vornik to answer. While setup retries, no push is taken; the
+    start-up read catches up afterwards. A task already running
+    may push to an address that no longer works, and the 5-minute read delivers it instead.
+  - **Requests without a valid token** are answered 200 without decoding the body or matching
+    it against a task, and logged at debug only. Home Assistant's own HTTP server still
+    receives the request and bounds its size. The hook adds no exposure beyond Home Assistant's
+    external URL itself; rate limiting, if wanted, belongs in front of that URL.
 - **A push** is accepted only with the bearer token of an open entry.
 - **The answer** is always 200: the push is only a prompt.
 - **A refused push is logged.** `delegate` answers `push: registered` or `not_registered`;
-  the second is logged as a warning (0.3.1), since the result then waits for the hourly read.
+  the second is logged as a warning (0.3.1), since the result then waits for the 5-minute read.
 
 ### 6.7 Safety
 
