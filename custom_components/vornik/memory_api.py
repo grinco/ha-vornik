@@ -54,7 +54,10 @@ class _MemoryTool(llm.Tool):
 
 class RecallTool(_MemoryTool):
     name = "recall"
-    description = "Look up something the household told you before."
+    description = (
+        "Look up what the household told you: people, ages, birthdays, plans, "
+        "arrangements, past events."
+    )
     parameters = probatio.Schema({probatio.Required("query", description="what to look for"): str})
 
     async def async_call(
@@ -69,6 +72,7 @@ class RecallTool(_MemoryTool):
         hits = data.get("hits") if isinstance(data.get("hits"), list) else []
         kept: list[dict[str, Any]] = []
         text = memory.format_hits(hits, dt_util.now(), kept)
+        _LOGGER.info("recall: %s hits", len(kept))
         now = monotonic()
         for hit in reversed(kept):  # the first hit ends up newest
             if isinstance(hit.get("chunk_id"), str) and hit["chunk_id"]:

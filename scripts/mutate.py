@@ -48,6 +48,8 @@ MUTANTS = [
     ("no positive answer", C + "memory_api.py", "say you have no note, not that ", "say nothing, not that "),
     ("blames the speaker", C + "memory_api.py", '"you weren\'t told."', '"you forgot."'),
     ("merge not explained", C + "memory_api.py", "To merge notes, one call per note", "To fix notes, one call"),
+    ("recall scope unnamed", C + "memory_api.py", '"Look up what the household told you: people, ages, birthdays, plans, "', '"Look up something the household told you before. "'),
+    ("recall not logged", C + "memory_api.py", '_LOGGER.info("recall: %s hits", len(kept))', "pass"),
     # (No mutant drops `best < 1`: with two or more entries all at 0 the top is a tie anyway.)
     ("single entry needs a word", C + "memory.py", "if len(entries) == 1:\n        return entries[0]", "if False:\n        return entries[0]"),
     ("replace after failed refutation", C + "memory_api.py", "if not isinstance(count, int) or count < 1:\n            _LOGGER", "if False:\n            _LOGGER"),

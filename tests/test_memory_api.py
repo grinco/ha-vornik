@@ -316,3 +316,23 @@ async def test_fake_delay_is_real_wall_clock() -> None:
     start = asyncio.get_running_loop().time()
     await asyncio.sleep(0.05)
     assert asyncio.get_running_loop().time() - start >= 0.05
+
+
+def test_recall_description_names_people_and_dates() -> None:
+    # 0.2.3: asked how old everyone is, the model answered from the device list
+    # without recalling; the description says what recall covers.
+    from custom_components.vornik.memory_api import RecallTool
+
+    text = RecallTool.description.lower()
+    assert all(w in text for w in ("people", "ages", "birthdays", "plans"))
+
+
+async def test_recall_logs_hit_count_without_query(hass: HomeAssistant, caplog) -> None:
+    fake = FakeVornik(MEMORY_TOOLS)
+    fake.recall_hits = [_hit("the plumber comes on Friday", 2)]
+    api = await _api(hass, await setup_entry(hass, fake))
+    caplog.set_level("INFO", logger="custom_components.vornik")
+    await _call(api, "recall", query="plumber visit")
+    logged = [r.getMessage() for r in caplog.records if r.name.startswith("custom_components.vornik")]
+    assert "recall: 1 hits" in logged, logged
+    assert not any("plumber" in m for m in logged)
