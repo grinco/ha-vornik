@@ -5,13 +5,17 @@ This file holds the current state, the rules, and what comes next, in order.
 
 ## Where things stand (2026-12-14)
 
-- **Released and running on the reference install: 0.2.4,** which is stage 1 (memory: recall,
-  remember, correct).
-- **Pushed to `main`, not yet tagged: 0.3.0,** which is stage 2 (work). It holds the
-  "Vornik work" API and its options, the webhook, and delivery with the night hold. It has 184
-  tests and 111 mutants. Two rounds of code review are done: round 1 was RED, round 2
-  found one MAJOR, and every finding is fixed or answered (`docs/design.md` §6; the household
-  design's rev 47 notes).
+- **Released and running on the reference install: 0.3.0** (tagged `v0.3.0` on `6807705`,
+  installed through HACS on 2026-12-14). It holds stage 1 (memory: recall, remember, correct)
+  and stage 2 (work: the "Vornik work" API and its options, the webhook, delivery with the night
+  hold). It has 184 tests and 111 mutants, and CI and the Release workflow both ran the full
+  mutation check green. Two rounds of code review are done: round 1 was RED, round 2 found one
+  MAJOR, and every finding is fixed or answered (`docs/design.md` §6; the household design's
+  rev 47 notes).
+- **Stage 2 is set up but not yet given to the agent.** A broker work key is in a second
+  entry, which loads as a work key with no repair issue. Its catalog lists three workflows, and
+  its options are set (work on, two phones, the night entity). "Vornik work" is **not** in the
+  agent's LLM APIs yet: that waits for the latency gate (Next, step 2).
 - **Stage 3** is outlined only (`docs/design.md` §8). It waits on vornik-enterprise #1114
   (labelled `release:next`) and #1115.
 
@@ -52,20 +56,20 @@ that every row's original text is present exactly once before committing.
 
 ## Next, in order
 
-1. **Release 0.3.0.** Wait until CI on `main` is green, including the mutation check on the
-   pinned Home Assistant. Then tag `v0.3.0`, wait for the Release workflow, update through HACS
-   on the reference install, restart, and check that 0.3.0 is loaded.
-2. **Turn stage 2 on at the reference install.** The household's specifics are in its design
-   document, rev 47.
-   1. Mint a work key on the household's work project.
-   2. List the Home Assistant host in that project's `companion_push.allowed_cidrs`.
-   3. Check that Home Assistant has an internal URL.
-   4. Add the key as a second Vornik entry. In its options turn work on and pick the phones and
-      the night entity.
-   5. Run the **latency gate** (`docs/design.md` §4): 20 no-tool questions, two passes, both
+1. ~~Release 0.3.0~~: done 2026-12-14.
+2. **Give stage 2 to the agent at the reference install.** Done on 2026-12-14: the work key was
+   minted and added as a second entry, and its options are set. Home Assistant has no internal
+   URL set, so the webhook URL falls back to the host's detected LAN address over plain HTTP.
+   That address must be in the work project's `companion_push.allowed_cidrs`, which the
+   operator sets on Vornik's side; it is not readable from here, so the first push proves it.
+   Left:
+   1. Run the **latency gate** (`docs/design.md` §4): 20 no-tool questions, two passes, both
       APIs selected against memory only, at most +300 ms at p90. Only if it passes, add
       "Vornik work" to the agent's LLM APIs. If it fails, deselect it and measure the tool
       descriptions.
+   2. The reference install's agent is an Ollama subentry whose settings form currently fails
+      (`cannot_connect` while listing models), so change its LLM APIs as a config subentry
+      update, not through that form.
 3. **Prove stage 2 done**, on the reference install:
    - a request spoken at a satellite runs a research workflow, and its result is announced in
      that room;
