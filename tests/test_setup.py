@@ -201,3 +201,33 @@ async def test_refusal_logs_vornik_reason_not_the_key(
     assert "403" in caplog.text
     assert "may only use /api/v1/mcp/companion" in caplog.text
     assert "sk-vornik-secret123" not in caplog.text
+
+
+async def test_only_vornik_own_error_answers_are_tool_errors(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """A refusal Vornik gave means no task exists (work_manager.REFUSED_BEFORE_CREATE); the
+    same text from a proxy or a failed request proves nothing, so it must not get the type."""
+    from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+    from custom_components.vornik.client import VornikToolError
+
+    async def token() -> str:
+        return "sk-vornik-test"
+
+    text = "NOTIFY_REJECTED: notify.url targets 10.0.0.5"
+    client = VornikClient(async_get_clientsession(hass), LAN, token)
+    answers = [
+        ({"result": {"isError": True, "content": [{"type": "text", "text": text}]}}, 200, True),
+        ({"error": {"code": -32000, "message": text}}, 200, True),
+        (text, 502, False),
+    ]
+    for body, status, vornik_said_it in answers:
+        aioclient_mock.clear_requests()
+        if isinstance(body, dict):
+            aioclient_mock.post(LAN, json=body, status=status)
+        else:
+            aioclient_mock.post(LAN, text=body, status=status)
+        with pytest.raises(VornikError) as raised:
+            await client.call("delegate", {})
+        assert isinstance(raised.value, VornikToolError) is vornik_said_it, body

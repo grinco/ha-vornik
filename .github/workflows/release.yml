@@ -12,31 +12,71 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
       - name: the tag matches the manifest version
         run: |
           want="${GITHUB_REF_NAME#v}"
           have=$(python3 -c "import json; print(json.load(open('custom_components/vornik/manifest.json'))['version'])")
           [ "$want" = "$have" ] || { echo "::error::tag $GITHUB_REF_NAME but manifest.json says $have"; exit 1; }
+      - name: the tagged commit is on main
+        run: |
+          git fetch -q origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
+            || { echo "::error::$GITHUB_REF_NAME is not on main"; exit 1; }
       - name: CI passed on the tagged commit
-        # Waits up to 2 hours for a CI run on this exact commit. The tests and the full
-        # mutation check ran there, so a release publishes that proof instead of repeating it.
-        # A cancelled run is not a success: tag a commit whose run finished green.
+        # Rule: publish only a commit with a CI push run whose jobs ALL concluded "success".
+        # That run already ran the tests and the mutation check, so its proof is published
+        # instead of repeating them. A run's own conclusion is not enough: a skipped or
+        # cancelled job does not fail it. A run with no conclusion yet is still running and is
+        # waited for, up to 2 hours (CI took 17 minutes on 2026-12-14); a run with any other
+        # conclusion (failure, cancelled, action_required, ...) is not green. A top-level job
+        # with a conditional `if` would report "skipped" and block releases; ci.yml has none
+        # (a conditional step is fine). Only push runs count: a pull request run tests a merge
+        # commit, not the tagged one.
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          for i in $(seq 1 120); do
-            runs=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${GITHUB_SHA}&per_page=100" \
-                   --jq '[.workflow_runs[] | select(.event == "push")]')
-            if [ "$(jq '[.[] | select(.conclusion == "success")] | length' <<<"$runs")" -gt 0 ]; then
-              echo "CI succeeded on ${GITHUB_SHA}"; exit 0
+          set -o pipefail
+          api="repos/${GITHUB_REPOSITORY}/actions"
+          deadline=$((SECONDS + 7200)); failed_reads=0
+          read_or_count() {  # $1 = path, $2 = jq filter emitting one object per element
+            if out=$(timeout 120 gh api --paginate "$api/$1" --jq "$2" | jq -s .); then
+              failed_reads=0; return 0
             fi
-            if [ "$(jq '[.[] | select(.status != "completed")] | length' <<<"$runs")" -eq 0 ]; then
-              echo "::error::no successful CI run on ${GITHUB_SHA}; push the commit to a branch and let CI finish first"
-              exit 1
+            failed_reads=$((failed_reads + 1))
+            echo "::warning::reading $1 failed ($failed_reads in a row)"
+            if [ "$failed_reads" -ge 5 ]; then
+              echo "::error::could not read CI state from GitHub 5 times in a row"; exit 1
+            fi
+            return 1
+          }
+          while [ "$SECONDS" -lt "$deadline" ]; do
+            # --paginate on both reads: a long run list or job list is never truncated.
+            if read_or_count "workflows/ci.yml/runs?head_sha=${GITHUB_SHA}&per_page=100" \
+                 '.workflow_runs[] | select(.event == "push")'; then
+              runs=$out
+              for id in $(jq -r '.[] | select(.conclusion == "success") | .id' <<<"$runs"); do
+                read_or_count "runs/$id/jobs?per_page=100" '.jobs[]' || continue
+                total=$(jq 'length' <<<"$out")
+                bad=$(jq -r '[.[] | select(.conclusion != "success") | "\(.name): \(.conclusion)"] | join(", ")' <<<"$out")
+                if [ "$total" -gt 0 ] && [ -z "$bad" ]; then
+                  echo "CI run $id: all $total jobs concluded success on ${GITHUB_SHA}"; exit 0
+                fi
+                echo "CI run $id: $total jobs; these did not conclude success: ${bad:-none (no jobs reported)}"
+              done
+              states=$(jq -r 'map("\(.id): \(.conclusion // .status)") | join(", ")' <<<"$runs")
+              running=$(jq '[.[] | select(.conclusion == null)] | length' <<<"$runs")
+              if [ -n "$states" ] && [ "$running" -eq 0 ]; then
+                echo "::error::no green CI run on ${GITHUB_SHA}: ${states} (for a run shown as success, the lines above name the job that was not). Get a green run on this commit (Re-run jobs on the run, approve it, or push the commit again), then re-run this workflow."
+                exit 1
+              fi
+              echo "CI runs on ${GITHUB_SHA}: ${states:-none yet}; waiting"
             fi
             sleep 60
           done
-          echo "::error::CI on ${GITHUB_SHA} did not finish within 2 hours; when it is green, re-run this workflow (Re-run jobs) on the same tag"; exit 1
+          echo "::error::no green CI run on ${GITHUB_SHA} within 2 hours. Last seen: ${states:-no run}. When CI finishes green, open this Release run and choose Re-run jobs; the tag stays."
+          exit 1
       - name: publish the release
         env:
           GH_TOKEN: ${{ github.token }}

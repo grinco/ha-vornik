@@ -2,6 +2,9 @@
 
 Run inside the test image: python3 scripts/mutate.py [name substrings]
 
+Each row is CAUGHT (the suite turns red), SURVIVED (it does not), REFUSED (its pattern no
+longer matches the code exactly once) or ERROR (the suite did not run). Only CAUGHT passes.
+
 Each mutant runs in its own copy of the repository, several at once (MUTATE_JOBS, default the
 number of CPUs), so the working tree is never modified and a killed run leaves nothing behind.
 """
@@ -89,6 +92,11 @@ MUTANTS = [
     ("writing workflow allowed", C + "work_manager.py", "and not w.get(\"proposes\")\n        ]", "\n        ]"),
     ("workflow list ignored", C + "work_manager.py", "if (not listed or wid in listed)", "if (True)"),
     ("broker gets a prompt", C + "work_manager.py", "        if self.broker:\n            inputs", "        if False:\n            inputs"),
+    ("prompt invites a retry", C + "work_api.py", "tell the person why and do not try \"\n    \"again", "tell the person why \"\n    \""),
+    ("push refusal kept pending", C + "work_manager.py", "str(err).startswith(REFUSED_BEFORE_CREATE)", "False"),
+    ("push refusal uses a start", C + "work_manager.py", "                        self._count -= 1\n", "                        pass\n"),
+    ("any error is a refusal", C + "work_manager.py", "isinstance(err, VornikToolError) and str(err)", "isinstance(err, Exception) and str(err)"),
+    ("client tool error untyped", "custom_components/vornik/client.py", 'raise VornikToolError(text or "tool error")', 'raise VornikError(text or "tool error")'),
     ("delegate retried", C + "work_manager.py", "            return _MaybeStarted(MSG_UNCONFIRMED)", "            return _MaybeStarted(await self._start_work(request, workflow, device_id))"),
     ("push token unchecked", C + "work_manager.py", "if token and hmac.compare_digest(e.push_token, token):", "if True:"),
     ("other task's push accepted", C + "work_manager.py", "if e.task_id and tid and tid != e.task_id:", "if False:"),
@@ -198,7 +206,10 @@ def main() -> int:
     for line in results:
         print(f"  {line}")
         survived += not line.startswith("CAUGHT")
-    print(f"\n{len(ran) - survived}/{len(ran)} caught")
+    counts = {k: sum(r.startswith(k) for r in results) for k in ("SURVIVED", "REFUSED", "ERROR")}
+    # Every failure kind is named, so "98/100 caught" always says why the other 2 failed.
+    print(f"\n{len(ran) - survived}/{len(ran)} caught"
+          + "".join(f", {n} {k.lower()}" for k, n in counts.items() if n))
     return 1 if survived else 0
 
 

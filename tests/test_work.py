@@ -14,7 +14,7 @@ from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import async_mock_service
 
 from custom_components.vornik import work
-from custom_components.vornik.client import VornikError
+from custom_components.vornik.client import VornikError, VornikToolError
 from custom_components.vornik.const import DOMAIN
 
 from .conftest import FakeVornik, setup_entry
@@ -184,6 +184,9 @@ async def test_work_key_with_stage_two_registers_four_tools(hass: HomeAssistant,
     assert sorted(t.name for t in api.tools) == ["send_result_to_phone", "start_work", "work_result", "work_status"]
     assert api.api.name == "Vornik work"
     assert "instructions" in api.api_prompt and len(api.api_prompt.split()) <= 80
+    # The model has no other way to look things up, and a refusal is final: say why, no retry.
+    assert "only way to have something new looked up" in api.api_prompt
+    assert "Not started:" in api.api_prompt and "do not try again" in api.api_prompt
 
 
 # ---------------------------------------------------------------- starting work
@@ -213,7 +216,9 @@ async def test_device_filter_refuses_before_any_call(hass: HomeAssistant, house)
     opts = {**OPTIONS, "work_devices": [hass.data["_test_devices"]["sat"]]}
     entry = await setup_entry(hass, fake, options=opts)
     answer = await _start(hass, entry, device="kid")
-    assert "isn't available here" in answer
+    # Says why, so the model does not retry; names no device, since the list exists to keep
+    # work away from some devices and naming the allowed ones says where to go instead.
+    assert answer == "Not started: work can't be started from this device."
     assert await _start(hass, entry, device=None) == answer  # typed chat is a device too
     assert fake.delegations() == []
     assert (await _start(hass, entry, device="sat")).startswith("Started: ")
@@ -290,6 +295,41 @@ async def test_request_bounds(hass: HomeAssistant, house) -> None:
     await _start(hass, entry, request="x" * (work.REQUEST_MAX + 1))
     await _start(hass, entry, request="   ")
     assert fake.delegations() == []
+
+
+# What Vornik answered on 2026-12-14 when the project stopped allowing the push address: it
+# checks notify before it creates a task, so nothing was started.
+REJECTED = ("NOTIFY_REJECTED: notify.url targets 10.0.0.5, which is not public and not in the "
+            "project's companion_push.allowed_cidrs")
+
+
+async def test_a_refused_push_address_is_not_started(hass: HomeAssistant, house, freezer) -> None:
+    """Found live 2026-12-14: this was filed as lost. Two pending entries that could never
+    start used two of the day's starts, and the assistant promised to report back."""
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options={**OPTIONS, "tasks_per_day": 1})
+    fake.fail_on["delegate"] = VornikToolError(REJECTED)
+    answer = await _start(hass, entry)
+    assert answer == ("Not started: Vornik refused the address Home Assistant gave it for the "
+                      "result. Check \"Where Vornik sends results\" in the integration's options.")
+    assert _mgr(entry).entries == {} and _mgr(entry)._count == 0
+    del fake.fail_on["delegate"]
+    assert (await _start(hass, entry)).startswith("Started: ")  # the refusal used no start
+    freezer.tick(timedelta(hours=7))
+    await _mgr(entry).async_tick()
+    # Only the second request exists: nothing is ever said about the refused one.
+    assert len(_mgr(entry).entries) == 1 and len(fake.delegations()) == 2
+    assert not [c for c in house["phone"] if "couldn't confirm" in c.data["message"]]
+
+
+async def test_only_a_refusal_vornik_makes_before_creating_a_task_is_not_started(
+    hass: HomeAssistant, house
+) -> None:
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    fake.fail_on["delegate"] = VornikError(REJECTED)  # the same text, but not Vornik's own answer
+    assert (await _start(hass, entry)).startswith("I couldn't confirm")
+    assert len(_mgr(entry).entries) == 1
 
 
 async def test_lost_delegate_answer_starts_nothing_twice(hass: HomeAssistant, house, freezer) -> None:

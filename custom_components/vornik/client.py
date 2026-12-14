@@ -32,6 +32,10 @@ def _reason(text: str) -> str:
     return str(err or "")[:200]
 
 
+class VornikToolError(VornikError):
+    """Vornik itself answered the call with an error (not the network, not a proxy)."""
+
+
 class VornikAuthError(VornikError):
     """Vornik refused the key (HTTP 401 or 403)."""
 
@@ -70,7 +74,7 @@ class VornikClient:
         if not isinstance(payload, dict):
             raise VornikError("not a JSON-RPC answer")
         if "error" in payload:
-            raise VornikError(str(payload["error"]))
+            raise VornikToolError(str(payload["error"]))
         result = payload.get("result")
         if not isinstance(result, dict):
             raise VornikError("no result")
@@ -94,7 +98,7 @@ class VornikClient:
                 text = part.get("text", "")
                 break
         if result.get("isError"):
-            raise VornikError(text or "tool error")
+            raise VornikToolError(text or "tool error")
         if isinstance(result.get("structuredContent"), dict):
             return result["structuredContent"]
         try:

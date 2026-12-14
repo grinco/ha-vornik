@@ -27,6 +27,16 @@ This file holds the current state, the rules, and what comes next, in order.
   route to Home Assistant's LAN address (10 attempts timed out). 0.3.1 adds the option to push
   to the external `https` URL, and reads each open task's status every 5 minutes as a backstop
   (hourly before). The option's change was reviewed in three rounds, the last GREEN.
+  **Fixed live on 2026-12-14:** 0.3.1 installed with `push_url: external`; two requests were
+  delivered by push 48 s and 60 s after starting, before the first 5-minute read.
+- **0.3.2** (2026-12-14), from that evening's live use, reviewed GREEN:
+  - Vornik's own `NOTIFY_REJECTED:` answer is "Not started:" with no entry kept and the day's
+    start given back; before, it left a `pending` entry and the model promised a result.
+  - The device refusal says "work can't be started from this device", naming no device.
+  - The work prompt says `start_work` is the only way to have something new looked up, and not
+    to retry after "Not started:".
+  - Repository rules: `docs/ENGINEERING-TENETS.md`, `SECURITY.md`, `AGENTS.md`, a bug form.
+  - The release gate checks every job of the CI run on the tagged commit (below).
 - **Stage 3** is outlined only (`docs/design.md` §8). It waits on vornik-enterprise #1114
   (labelled `release:next`) and #1115.
 
@@ -102,6 +112,16 @@ green.
    open question there, a one-off at a given time.
 
 ## Decided, so do not reopen without new evidence
+
+- **The release gate** (`.github/workflows/release.yml`) was reviewed in 10 rounds on
+  2026-12-14; the maintainer shipped it after round 10. Declined, each checked against the code
+  or a run of the step's script against a stub `gh`: a skipped job passing (its conclusion is
+  `skipped`, which fails the check); a cancelled run waiting 2 hours (a completed run with no
+  green job errors at once); a push run waiting for approval (approval holds only fork pull
+  request runs and protected environments; the gate counts push runs, and CI uses no
+  environment). Open MINORs, not fixed: an API answer whose shape changed would read as "no
+  run" until the 2-hour timeout; the "no top-level job has an `if`" assumption is stated, not
+  checked.
 
 - **Recall before every answer** is Vornik's to provide, not the integration's.
 - **Work key types:** ordinary and broker keys are both supported. Writing workflows are never

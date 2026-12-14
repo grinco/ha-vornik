@@ -26,7 +26,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from . import work
-from .client import VornikClient
+from .client import VornikClient, VornikToolError
 from .const import (
     CONF_DEFAULT_WORKFLOW,
     CONF_NIGHT_ENTITY,
@@ -52,11 +52,20 @@ class _MaybeStarted(str):
 
 
 STARTED = "Started: "
-NOT_STARTED = "Not started: "
-MSG_NOT_HERE = "Work isn't available here."
+NOT_STARTED = "Not started: "  # work_api.API_PROMPT tells the model what this prefix means
+MSG_NOT_HERE = "work can't be started from this device."
 MSG_DAY_BOUND = "That's all the work I can start today."
 MSG_NO_WORKFLOWS = "I can't start work: no workflow is available."
 MSG_BAD_REQUEST = "Say what the work is, in under a thousand characters."
+MSG_PUSH_REFUSED = (
+    "Vornik refused the address Home Assistant gave it for the result. Check \"Where Vornik "
+    "sends results\" in the integration's options."
+)
+# Nothing started: Vornik checks notify before it creates a task (observed on 2026-12-14, and
+# in its source). The no-task guarantee holds only for an answer Vornik itself gave
+# (VornikToolError), never for a network or proxy error. If Vornik ever moved that check after
+# creating the task, these refusals would leave a task with no entry.
+REFUSED_BEFORE_CREATE = "NOTIFY_REJECTED:"
 MSG_UNCONFIRMED = "I couldn't confirm the work started. I'll tell you if it does."
 
 
@@ -235,6 +244,14 @@ class WorkManager:
             async with asyncio.timeout(CALL_TIMEOUT):
                 answer = await self.client.call("delegate", args)
         except Exception as err:  # noqa: BLE001 - the push decides; never a second delegate
+            if isinstance(err, VornikToolError) and str(err).startswith(REFUSED_BEFORE_CREATE):
+                _LOGGER.warning("Vornik refused the push address for %s: %s", entry.label, err)
+                async with self._lock:
+                    self.entries.pop(entry.run_ref, None)
+                    if self._day == today:
+                        self._count -= 1
+                    await self._save()
+                return MSG_PUSH_REFUSED
             _LOGGER.warning("Vornik delegate for %s failed or was lost: %s", entry.label, err)
             return _MaybeStarted(MSG_UNCONFIRMED)
         tid = answer.get("task_id")
