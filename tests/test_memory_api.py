@@ -214,6 +214,8 @@ async def test_api_prompt_only_with_api(hass: HomeAssistant) -> None:
     assert len(api.api_prompt.split()) <= 60
     # 0.2.2: a fact recall did not return is not found, never "you didn't say it".
     assert "say you have no note" in api.api_prompt and "weren't told" in api.api_prompt
+    # 0.2.3 (operator): recall every time before answering about the household.
+    assert api.api_prompt.startswith("Always use recall before answering about the household")
     assert "merge" in api.api_prompt
 
 

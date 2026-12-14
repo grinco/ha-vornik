@@ -22,11 +22,11 @@ _LOGGER = logging.getLogger(__name__)
 API_NAME = "Vornik memory"
 # Kept short: it is in every prompt while the API is selected (design §4.2, §4.3).
 API_PROMPT = (
-    "Use recall for the household's past, facts or arrangements, not devices or "
-    "general knowledge. Use remember only when asked: one sentence, dated if about a "
-    "day. Give each note's age; it's unverified. If a note is wrong, or to forget or "
-    "merge notes, use correct. If recall lacks a fact, say you have no note, not that "
-    "you weren't told."
+    "Always use recall before answering about the household, its people, past or "
+    "arrangements; not for devices or general knowledge. Use remember only when asked: "
+    "one sentence, dated if about a day. Give each note's age; it's unverified. To fix, "
+    "forget or merge notes, use correct. If recall lacks a fact, say you have no note, "
+    "not that you weren't told."
 )
 
 
