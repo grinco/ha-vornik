@@ -20,6 +20,18 @@ class VornikError(Exception):
     """Vornik answered with an error, or could not be reached."""
 
 
+def _reason(text: str) -> str:
+    """Vornik's own message from an error body, short; never the request."""
+    try:
+        body = json.loads(text)
+    except ValueError:
+        return text.strip()[:200]
+    err = body.get("error") if isinstance(body, dict) else None
+    if isinstance(err, dict):
+        return str(err.get("message") or err.get("code") or "")[:200]
+    return str(err or "")[:200]
+
+
 class VornikAuthError(VornikError):
     """Vornik refused the key (HTTP 401 or 403)."""
 
@@ -48,10 +60,10 @@ class VornikClient:
         body = {"jsonrpc": "2.0", "id": next(self._ids), "method": method, "params": params}
         try:
             async with self._session.post(self._url, json=body, headers=headers) as resp:
-                if resp.status in (401, 403):
-                    raise VornikAuthError(f"HTTP {resp.status}")
                 if resp.status != 200:
-                    raise VornikError(f"HTTP {resp.status}")
+                    reason = _reason(await resp.text())
+                    error = VornikAuthError if resp.status in (401, 403) else VornikError
+                    raise error(f"HTTP {resp.status}: {reason}" if reason else f"HTTP {resp.status}")
                 payload = await resp.json(content_type=None)
         except aiohttp.ClientError as err:
             raise VornikError(str(err)) from err

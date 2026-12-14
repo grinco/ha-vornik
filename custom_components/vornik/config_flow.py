@@ -16,7 +16,7 @@ from yarl import URL
 
 from .application_credentials import authorization_server_context
 from .client import VornikAuthError, VornikClient, VornikError
-from .const import CONF_API_KEY, CONF_AUTHORIZATION_URL, CONF_TOKEN_URL, CONF_URL, DOMAIN
+from .const import CONF_API_KEY, CONF_AUTHORIZATION_URL, CONF_TOKEN_URL, CONF_URL, DOMAIN, MCP_PATH
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -48,6 +48,16 @@ async def async_discover(hass, url: str) -> AuthorizationServer:
     )
 
 
+def companion_url(given: str) -> str:
+    """The companion endpoint from what the operator typed: Vornik answers a companion key
+    only on this exact path, so a bare host, or a trailing slash, would be refused."""
+    url = URL(given.strip())
+    path = url.path.rstrip("/")
+    if path in ("", "/"):
+        path = MCP_PATH
+    return str(url.with_path(path).with_query(None).with_fragment(None))
+
+
 class VornikFlowHandler(config_entry_oauth2_flow.AbstractOAuth2FlowHandler, domain=DOMAIN):
     """Config flow for Vornik."""
 
@@ -70,7 +80,7 @@ class VornikFlowHandler(config_entry_oauth2_flow.AbstractOAuth2FlowHandler, doma
         """A companion key minted with vornikctl, sent as a bearer token."""
         errors: dict[str, str] = {}
         if user_input is not None:
-            url = user_input[CONF_URL].strip()
+            url = companion_url(user_input[CONF_URL])
             key = user_input[CONF_API_KEY].strip()
 
             async def token() -> str:
@@ -80,9 +90,11 @@ class VornikFlowHandler(config_entry_oauth2_flow.AbstractOAuth2FlowHandler, doma
             try:
                 await client.list_tools()
                 project = await client.whoami()
-            except VornikAuthError:
+            except VornikAuthError as err:
+                _LOGGER.warning("Vornik refused the key at %s: %s", url, err)
                 errors["base"] = "invalid_auth"
-            except VornikError:
+            except VornikError as err:
+                _LOGGER.warning("Vornik did not answer at %s: %s", url, err)
                 errors["base"] = "cannot_connect"
             else:
                 self._async_abort_entries_match({CONF_URL: url, CONF_API_KEY: key})
@@ -100,7 +112,7 @@ class VornikFlowHandler(config_entry_oauth2_flow.AbstractOAuth2FlowHandler, doma
     async def async_step_oauth(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
-            url = user_input[CONF_URL].strip()
+            url = companion_url(user_input[CONF_URL])
             try:
                 server = await async_discover(self.hass, url)
             except (aiohttp.ClientError, TimeoutError, KeyError, ValueError):

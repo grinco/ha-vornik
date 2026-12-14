@@ -146,3 +146,55 @@ async def test_token_refresh_counts_toward_four_seconds(
     ctx = llm.LLMContext(platform="t", context=None, language="en", assistant="c", device_id=None)
     result = await tool.async_call(hass, llm.ToolInput(tool_name="recall", tool_args={"query": "x"}), ctx)
     assert result.data["result"] == memory.MSG_UNREACHABLE
+
+
+# ---------------------------------------------------------------- the address, and why a key is refused
+
+
+@pytest.mark.parametrize(
+    "given",
+    [
+        "http://192.0.2.10:8080",
+        "http://192.0.2.10:8080/",
+        "http://192.0.2.10:8080/api/v1/mcp/companion/",
+        " http://192.0.2.10:8080/api/v1/mcp/companion ",
+    ],
+)
+async def test_flow_completes_the_address(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, given: str
+) -> None:
+    _rpc_answers(aioclient_mock)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "api_key"}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_URL: given, CONF_API_KEY: "sk-vornik-test"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_URL] == LAN
+
+
+async def test_refusal_logs_vornik_reason_not_the_key(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, caplog: pytest.LogCaptureFixture
+) -> None:
+    aioclient_mock.post(
+        LAN,
+        status=403,
+        json={"error": {"code": "FORBIDDEN", "message": "companion API keys may only use /api/v1/mcp/companion"}},
+    )
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "api_key"}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_URL: LAN, CONF_API_KEY: "sk-vornik-secret123"}
+    )
+    assert result["errors"] == {"base": "invalid_auth"}
+    assert "403" in caplog.text
+    assert "may only use /api/v1/mcp/companion" in caplog.text
+    assert "sk-vornik-secret123" not in caplog.text

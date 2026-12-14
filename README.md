@@ -27,7 +27,7 @@ each call as usual.
    `vornikctl companion grant --memory-all --no-delegate …` (no `--workflows`).
 3. *Settings → Devices & services → Add integration → Vornik → A companion key on the local
    network*. Give the MCP address on your LAN (`http://<vornik-host>:<port>/api/v1/mcp/companion`)
-   and the key.
+   and the key. The address may be just `http://<vornik-host>:<port>`; the integration adds the path.
 
 The other choice, *Sign in through Vornik's public address*, uses OAuth. Register an OAuth
 client in Vornik and add it under *Application credentials*. Keys minted that way are offered

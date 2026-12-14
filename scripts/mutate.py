@@ -35,15 +35,18 @@ MUTANTS = [
     ("project option ignored", C + "__init__.py", "expected = entry.options.get(CONF_PROJECT, DEFAULT_PROJECT)", "expected = DEFAULT_PROJECT"),
     ("whoami failure swallowed", C + "__init__.py", "        project = await client.whoami()\n", "        project = await client.whoami() if False else \"household\"\n"),
     ("static key ignored", C + "__init__.py", "    if CONF_API_KEY in entry.data:", "    if False:"),
-    ("401 not told apart", C + "client.py", "if resp.status in (401, 403):", "if resp.status in (499,):"),
+    ("401 not told apart", C + "client.py", "VornikAuthError if resp.status in (401, 403)", "VornikAuthError if resp.status in (499,)"),
     ("token outside the bound", C + "memory_api.py", "async with asyncio.timeout(memory.TIMEOUT):", "async with asyncio.timeout(memory.TIMEOUT + 2):"),
+    ("bare host not completed", C + "config_flow.py", 'if path in ("", "/"):\n        path = MCP_PATH', 'if False:\n        path = MCP_PATH'),
+    ("trailing slash kept", C + "config_flow.py", 'path = url.path.rstrip("/")', "path = url.path"),
+    ("refusal not logged", C + "config_flow.py", '_LOGGER.warning("Vornik refused the key at %s: %s", url, err)', "pass"),
     ("retry on timeout", C + "memory_api.py", "        except TimeoutError:\n            _LOGGER.warning(\"Vornik %s took longer than %s s\", name, memory.TIMEOUT)",
      "        except TimeoutError:\n            return await self._client.call(name, args)"),
 ]
 
 
 def run() -> bool:
-    r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", "-p", "no:logging"],
+    r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider"],
                        cwd=ROOT, capture_output=True, text=True)
     return r.returncode == 0
 
