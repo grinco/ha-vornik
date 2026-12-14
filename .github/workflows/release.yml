@@ -18,14 +18,14 @@ jobs:
           have=$(python3 -c "import json; print(json.load(open('custom_components/vornik/manifest.json'))['version'])")
           [ "$want" = "$have" ] || { echo "::error::tag $GITHUB_REF_NAME but manifest.json says $have"; exit 1; }
       - name: CI passed on the tagged commit
-        # The tests and the full mutation check ran in CI on this exact commit; a release
-        # publishes only that proof, it does not repeat it. Waits up to 2 hours for a run in
-        # progress.
+        # Waits up to 2 hours for a CI run on this exact commit. The tests and the full
+        # mutation check ran there, so a release publishes that proof instead of repeating it.
+        # A cancelled run is not a success: tag a commit whose run finished green.
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           for i in $(seq 1 120); do
-            runs=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${GITHUB_SHA}&per_page=20" \
+            runs=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${GITHUB_SHA}&per_page=100" \
                    --jq '[.workflow_runs[] | select(.event == "push")]')
             if [ "$(jq '[.[] | select(.conclusion == "success")] | length' <<<"$runs")" -gt 0 ]; then
               echo "CI succeeded on ${GITHUB_SHA}"; exit 0
@@ -36,7 +36,7 @@ jobs:
             fi
             sleep 60
           done
-          echo "::error::CI on ${GITHUB_SHA} did not finish within 2 hours"; exit 1
+          echo "::error::CI on ${GITHUB_SHA} did not finish within 2 hours; when it is green, re-run this workflow (Re-run jobs) on the same tag"; exit 1
       - name: publish the release
         env:
           GH_TOKEN: ${{ github.token }}

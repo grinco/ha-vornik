@@ -25,6 +25,9 @@ each call as usual.
 
 ## Setting it up
 
+This needs a running Vornik. To install one, follow Vornik's
+[Getting Started](https://docs.vornik.io/getting-started/) guide.
+
 1. Install through HACS (custom repository, category *Integration*) and restart.
 2. On the Vornik host, mint a memory-only key on the household project:
    `vornikctl companion grant --memory-all --no-delegate …` (no `--workflows`).
@@ -77,7 +80,9 @@ broker key, which sends them as the workflow's one text input.
 
 It registers four tools:
 
-- **start_work**: starts a workflow with the request.
+- **start_work**: starts a workflow with the request. A refusal (a device or workflow not
+  allowed, the day's limit, no address for the push) begins "Not started:", so the assistant
+  cannot mistake it for a start.
 - **work_status**: lists the work started in the last week.
 - **work_result**: reads a finished result aloud, marked as untrusted quoted text.
 - **send_result_to_phone**: sends the whole result to the phones.
@@ -86,6 +91,10 @@ It registers four tools:
 
 - A finished result is announced on the satellite that asked: its `speech` field, or "ready"
   with the full text sent to the phone. With no room, it goes to the phone.
+- Vornik marks text a broker fetched from outside with `untrusted_content` tags. They are
+  removed from what is spoken or sent to a phone, and kept in what the assistant reads back.
+- Vornik pushes when a task ends; Home Assistant also reads each open task's status every 5
+  minutes, in case a push is lost.
 - At night it is held, then announced when night mode ends and someone is in the room, or sent
   to the phone at 09:00.
 - A failed delivery is retried: three times in the room, then three times on the phone. Then a

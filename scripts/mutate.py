@@ -157,15 +157,18 @@ MUTANTS = [
 ]
 
 
-def run(where: pathlib.Path = ROOT) -> bool:
+def run(where: pathlib.Path = ROOT) -> int:
+    """pytest's exit code: 0 green, 1 a test failed; anything else means the suite did not run
+    (a collection or import error, an interrupt, a process killed for memory)."""
     r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider"],
                        cwd=where, capture_output=True, text=True)
-    return r.returncode == 0
+    return r.returncode
 
 
 def check(mutant: tuple[str, str, str, str]) -> str:
     """CAUGHT, SURVIVED or REFUSED for one mutant, tried in a fresh copy of the repository."""
     name, path, old, new = mutant
+    # Count in the real tree: a row whose line has moved must be REFUSED, not silently skipped.
     count = (ROOT / path).read_text().count(old)
     if count != 1:
         return f"REFUSED  {name}: pattern found {count} times"
@@ -174,11 +177,16 @@ def check(mutant: tuple[str, str, str, str]) -> str:
         shutil.copytree(ROOT, copy, ignore=shutil.ignore_patterns(".git", "__pycache__", ".pytest_cache"))
         f = copy / path
         f.write_text(f.read_text().replace(old, new))
-        return f"{'SURVIVED' if run(copy) else 'CAUGHT  '}  {name}"
+        code = run(copy)
+        if code == 1:
+            return f"CAUGHT    {name}"
+        if code == 0:
+            return f"SURVIVED  {name}"
+        return f"ERROR     {name}: the suite did not run (pytest exit {code})"
 
 
 def main() -> int:
-    if not run():
+    if run() != 0:
         print("suite is not green before mutating")
         return 1
     only = sys.argv[1:]

@@ -375,9 +375,16 @@ The rule is **a failing test first**, then the change:
 - **Time:** frozen with `freezer`. Never use `asyncio.sleep` in a fake: the frozen clock stops
   the loop. To make calls overlap, yield with `asyncio.sleep(0)`.
 - **Mutants:** `scripts/mutate.py` reintroduces each known bug and requires the suite to turn
-  red. `python3 scripts/mutate.py <substring>` runs only the matching rows.
-- **CI:** tests on the pinned and the latest Home Assistant, the mutation check on pinned,
-  hassfest, and the HACS check. Releases come from a `v*` tag (the Release workflow).
+  red. Each mutant runs in its own temporary copy of the repository, several at once, so the
+  working tree is never touched. `python3 scripts/mutate.py <substring>` runs only the matching
+  rows.
+- **Exact assertions:** assert what an answer starts with, not a word it contains anywhere.
+  "Not started:" contains "started", and four tests that matched loosely stopped catching a
+  mutant when the refusals gained that prefix.
+- **CI:** on every branch push, tests on the pinned and the latest Home Assistant, the
+  mutation check on pinned, hassfest, and the HACS check; a newer push cancels an older run
+  on the same branch. **Releases** come from a `v*` tag: the Release workflow publishes only
+  if CI succeeded on the tagged commit, and does not repeat the checks.
 
 ## 8. Stage 3: build (outline, not designed)
 
