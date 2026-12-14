@@ -1,11 +1,15 @@
 # ha-vornik: design
 
 Status: as built in 0.3.2 (2026-12-14). This is the integration's own design. It was moved
-here from the design of the first household that runs it. That document keeps the household's
-choices: which satellites, which phones, which project, the assistant's persona, and the full
-review history. Nothing here depends on that household.
+here from the design of the first household that runs it,
+[`docs/vornik-household-design.md`](https://github.com/grinco/homeassistant-config-v2/blob/master/docs/vornik-household-design.md)
+in `grinco/homeassistant-config-v2`. That document keeps the household's choices (which
+satellites, which phones, which project, the assistant's persona) and the full review history,
+revs 1 to 47. Settings for one house belong there, not here. Nothing here depends on that
+household.
 
-Work on this repository starts from `BACKLOG.md`.
+The plan is the GitHub issues, grouped by milestone; what shipped is in the release notes
+(`docs/ENGINEERING-TENETS.md`).
 
 ## 1. What it is
 
@@ -108,7 +112,8 @@ Reference measurements (one install, 2026-12-14):
   **Each API's prompt is capped at 250 words** (memory: 60 words in use; work: 46).
 
 **Stage 2 ships into an agent only after** the work tools are measured by this method with both
-APIs selected (BACKLOG.md).
+APIs selected. Measured on 2026-12-14 (n = 40 a column): p90 1792 ms memory only, 1139 ms with
+work; median +70 ms, no measurable rise.
 
 ## 5. Stage 1: memory
 
@@ -424,3 +429,31 @@ Assistant timer that calls `start_work`, or a Vornik feature.
 | #1112 | narrow OAuth keys to the tools their scopes need | OAuth keys without the extra tools |
 | #1114 | input-required push, answering a waiting task, scheduled-run pushes | `answer_work`; stage 3 |
 | #1115 | event subscriptions | stage 3 |
+
+## 10. Decided, so do not reopen without new evidence
+
+- **Recall before every answer** is Vornik's to provide, not the integration's.
+- **Work key types:** ordinary and broker keys are both supported. Writing workflows are never
+  started in stage 2.
+- **Filters:** the device and workflow lists default to empty, which means all.
+- **A failed result read counts as a failed delivery attempt** (§6.5). A Vornik outage longer
+  than the ladder therefore ends in `undelivered` and a repair issue; the result stays
+  reachable through `work_result`.
+- **Repeated waits** each restart the 6 h give-up clock, bounded by the 30-day drop.
+- **The memory prompt is capped at 250 words,** from the 2026-12-14 measurement (§4).
+- **Answering from `work_result` can reach exposed devices** (§6.7, path 3). Each installation
+  decides whether to accept that. The first household accepts it: `docs/vornik-household-design.md`, decision 17.
+- **Adding the APIs to an agent:** its settings form failed while listing models (2026-12-14),
+  so stage 2's LLM APIs were added as a config subentry update.
+- **The release gate** (`.github/workflows/release.yml`) was reviewed in 10 rounds on
+  2026-12-14 and shipped after round 10. It publishes only a tagged commit that is on `main`
+  and has a CI push run with every job green; so tag after CI is green (tenets §5). Three
+  findings were declined, each checked against the code or a run of the step's script against
+  a stub `gh`:
+  - a skipped job passing: its conclusion is `skipped`, which fails the check;
+  - a cancelled run waiting 2 hours: a completed run with no green job errors at once;
+  - a push run waiting for approval: approval holds only fork pull request runs and protected
+    environments; the gate counts push runs, and CI uses no environment.
+
+  Two MINORs are left open, in ha-vornik issue #13: an API answer whose shape changed reads as
+  "no run" until the 2-hour timeout; "no top-level job has an `if`" is stated, not checked.
