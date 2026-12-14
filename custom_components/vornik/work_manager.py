@@ -45,6 +45,12 @@ TICK = timedelta(minutes=1)
 CATALOG_EVERY = 3600.0
 NIGHT_STATE = "armed_night"
 
+class _MaybeStarted(str):
+    """An answer given after `delegate` was called: the task started, or may have."""
+
+
+STARTED = "Started: "
+NOT_STARTED = "Not started: "
 MSG_NOT_HERE = "Work isn't available here."
 MSG_DAY_BOUND = "That's all the work I can start today."
 MSG_NO_WORKFLOWS = "I can't start work: no workflow is available."
@@ -158,6 +164,13 @@ class WorkManager:
     # ------------------------------------------------------------ start_work
 
     async def async_start_work(self, request: Any, workflow: Any, device_id: str | None) -> str:
+        answer = await self._start_work(request, workflow, device_id)
+        if isinstance(answer, _MaybeStarted):
+            return str(answer)
+        _LOGGER.info("work: not started: %s", answer)
+        return NOT_STARTED + answer
+
+    async def _start_work(self, request: Any, workflow: Any, device_id: str | None) -> str:
         if not self._device_allowed(device_id):
             return MSG_NOT_HERE
         text = work.clean_request(request)
@@ -210,15 +223,21 @@ class WorkManager:
                 answer = await self.client.call("delegate", args)
         except Exception as err:  # noqa: BLE001 - the push decides; never a second delegate
             _LOGGER.warning("Vornik delegate for %s failed or was lost: %s", entry.label, err)
-            return MSG_UNCONFIRMED
+            return _MaybeStarted(MSG_UNCONFIRMED)
         tid = answer.get("task_id")
+        if answer.get("push") not in (None, "registered"):
+            _LOGGER.warning(
+                "Vornik answered push %s for %s (task %s): its result waits for the hourly read. "
+                "Check companion_push.allowed_cidrs on the project",
+                answer.get("push"), entry.run_ref[:8], tid,
+            )
         async with self._lock:
             if isinstance(tid, str) and tid and entry.state == work.PENDING:
                 entry.task_id, entry.state, entry.last_status = tid, work.RUNNING, _now()
                 await self._save()
         _LOGGER.info("work: started %s on %s", entry.run_ref[:8], wid)
         desc = work.cut(str(self.catalog[wid].get("description") or ""), 160)
-        return f"Started: {entry.label} ({wid}). {desc} The result comes back by itself.".strip()
+        return _MaybeStarted(f"{STARTED}{entry.label} ({wid}). {desc} The result comes back by itself.".strip())
 
     # ------------------------------------------------------------ reading
 
@@ -298,7 +317,7 @@ class WorkManager:
         res = await self._read_result(e)
         if res is None or not res.get("complete"):
             return "There's no result to send yet." if res else "I can't reach Vornik right now."
-        _, text = work.result_text(res)
+        _, text = work.result_text(res, for_people=True)
         ok = await self._phone(e.label, work.cut(text or "No text in the result.", work.PHONE_MAX))
         return "Sent to your phone." if ok else "I couldn't reach the phone."
 
@@ -435,7 +454,7 @@ class WorkManager:
             if res is None:
                 return False
             done = work.completed(res)
-            speech, text = work.result_text(res) if done else (None, str(res.get("last_error") or ""))
+            speech, text = work.result_text(res, for_people=True) if done else (None, str(res.get("last_error") or ""))
             e.outcome = "completed" if done else "unfinished"
         prefix = ("Late: " if e.late else "") + ("Held overnight: " if e.held else "")
         if not done:

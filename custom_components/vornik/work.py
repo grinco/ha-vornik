@@ -8,6 +8,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, fields
 from datetime import datetime, time
 import json
+import re
 from typing import Any
 
 REQUEST_MAX = 1000
@@ -171,20 +172,32 @@ def completed(result: dict[str, Any]) -> bool:
     return str(result.get("status") or "").upper() == "COMPLETED"
 
 
-def result_text(result: dict[str, Any]) -> tuple[str | None, str]:
+_WRAPPER = re.compile(r"</?untrusted_content(?:\s[^>]*)?>")
+
+
+def unwrap(text: str) -> str:
+    """Remove the tags Vornik puts around text a broker fetched from outside. They label that
+    text for a model; a phone or a speaker must not show them. `result_text` keeps them unless
+    told the text is for people, so a forgotten argument errs toward the model's boundary."""
+    return _WRAPPER.sub("", text).strip()
+
+
+def result_text(result: dict[str, Any], for_people: bool = False) -> tuple[str | None, str]:
     """The `speech` field, if any (bounded), and the whole result as text."""
+    clean = unwrap if for_people else str.strip
     speech: str | None = None
     parts: list[str] = []
     output = result.get("output")
     if isinstance(output, dict):
-        if isinstance(output.get("speech"), str) and output["speech"].strip():
-            speech = output["speech"].strip()
-        parts.append(json.dumps(output, ensure_ascii=False, indent=1))
-    elif isinstance(output, str) and output.strip():
-        parts.append(output.strip())
+        said = clean(output["speech"]) if isinstance(output.get("speech"), str) else ""
+        if said:
+            speech = said
+        parts.append(clean(json.dumps(output, ensure_ascii=False, indent=1)))
+    elif isinstance(output, str) and (body := clean(output)):
+        parts.append(body)
     for art in result.get("artifacts") or []:
-        if isinstance(art, dict) and isinstance(art.get("content"), str) and art["content"].strip():
-            parts.append(art["content"].strip())
+        if isinstance(art, dict) and isinstance(art.get("content"), str) and (body := clean(art["content"])):
+            parts.append(body)
     if speech is not None and len(speech) > SPEECH_MAX:
         speech = speech[: SPEECH_MAX - 1] + "…"
     return speech, "\n\n".join(parts)

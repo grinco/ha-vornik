@@ -12,10 +12,22 @@ This file holds the current state, the rules, and what comes next, in order.
   mutation check green. Two rounds of code review are done: round 1 was RED, round 2 found one
   MAJOR, and every finding is fixed or answered (`docs/design.md` §6; the household design's
   rev 47 notes).
-- **Stage 2 is set up but not yet given to the agent.** A broker work key is in a second
-  entry, which loads as a work key with no repair issue. Its catalog lists three workflows, and
-  its options are set (work on, two phones, the night entity). "Vornik work" is **not** in the
-  agent's LLM APIs yet: that waits for the latency gate (Next, step 2).
+- **0.3.1** fixes three things found in the first live run on 2026-12-14 (reviewed in three
+  rounds, the last GREEN):
+  - Vornik's `untrusted_content` tags reached a phone notification. They are now removed for
+    phones and speakers and kept for the model.
+  - The model once told a user "task's running" after a refusal. Every refusal now begins
+    "Not started:", decided by what happened, not by the wording.
+  - A push Vornik would not register was silent. It is now a warning.
+- **Stage 2 is live on the reference install.** "Vornik work" is in the agent's LLM APIs; the
+  latency gate passed on 2026-12-14 (n = 40 a column, no measurable rise: p90 1792 ms memory
+  only, 1139 ms with work; median +70 ms). A typed request ran `quick-research`, and its result
+  reached the phones. Device-filter and day-bound refusals were seen live, with no Vornik call.
+- **Open: Vornik's completion push does not arrive.** No packet reached Home Assistant's
+  port from Vornik's network, so the first result came only at a status read. 0.3.1 logs
+  Vornik's `push` answer; start one task and read the log to tell a refused push (fix
+  `companion_push.allowed_cidrs`) from one that is accepted but not delivered (a Vornik or
+  network issue).
 - **Stage 3** is outlined only (`docs/design.md` §8). It waits on vornik-enterprise #1114
   (labelled `release:next`) and #1115.
 
@@ -57,20 +69,11 @@ that every row's original text is present exactly once before committing.
 ## Next, in order
 
 1. ~~Release 0.3.0~~: done 2026-12-14.
-2. **Give stage 2 to the agent at the reference install.** Done on 2026-12-14: the work key was
-   minted and added as a second entry, and its options are set. Home Assistant has no internal
-   URL set, so the webhook URL falls back to the host's detected LAN address over plain HTTP.
-   That address must be in the work project's `companion_push.allowed_cidrs`, which the
-   operator sets on Vornik's side; it is not readable from here, so the first push proves it.
-   Left:
-   1. Run the **latency gate** (`docs/design.md` §4): 20 no-tool questions, two passes, both
-      APIs selected against memory only, at most +300 ms at p90. Only if it passes, add
-      "Vornik work" to the agent's LLM APIs. If it fails, deselect it and measure the tool
-      descriptions.
-   2. The reference install's agent is an Ollama subentry whose settings form currently fails
-      (`cannot_connect` while listing models), so change its LLM APIs as a config subentry
-      update, not through that form.
-3. **Prove stage 2 done**, on the reference install:
+2. ~~Give stage 2 to the agent~~: done 2026-12-14 (above). The agent's settings form fails
+   while listing models, so its LLM APIs are changed as a config subentry update.
+3. **Prove stage 2 done**, on the reference install. Done: a typed request delivered to the
+   phones; refusals by device filter and day bound. Left:
+   - fix the push (above), then a request with no status read in between;
    - a request spoken at a satellite runs a research workflow, and its result is announced in
      that room;
    - started at night, the result is held and released by the hold rules;

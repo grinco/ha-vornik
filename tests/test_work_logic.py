@@ -199,3 +199,23 @@ def test_final_states() -> None:
     assert work.is_final(_e("a", now - 24 * H, state="unconfirmed"), now)
     for state in ("pending", "running", "waiting", "held"):
         assert not work.is_final(_e("a", now - 29 * 24 * H, state=state), now)
+
+
+@pytest.mark.parametrize(
+    ("output", "speech", "text"),
+    [
+        ('<untrusted_content source="broker_egress">\nFlights to Lisbon start at 80 euros.\n</untrusted_content>',
+         None, "Flights to Lisbon start at 80 euros."),
+        ({"speech": '<untrusted_content source="broker_egress">Two invoices are due.</untrusted_content>'},
+         "Two invoices are due.", None),
+        ("Plain text stays as it is.", None, "Plain text stays as it is."),
+    ],
+    ids=["wrapped string", "wrapped speech", "plain"],
+)
+def test_vornik_untrusted_wrapper_is_not_spoken_or_sent(output, speech, text) -> None:
+    # Vornik labels broker egress for a model; a phone or a speaker must not show the tags.
+    got_speech, got_text = work.result_text({"output": output}, for_people=True)
+    assert got_speech == speech
+    assert "untrusted_content" not in got_text
+    if text is not None:
+        assert got_text == text
