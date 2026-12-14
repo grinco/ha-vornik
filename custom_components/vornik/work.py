@@ -1,4 +1,4 @@
-"""Stage 2's rules: labels, which task, the delivery ladder, the night hold (design §15.2, §7).
+"""Stage 2's rules: labels, which task, the delivery ladder, the night hold (docs/design.md §6.5, "The night hold").
 
 No Home Assistant imports, so every rule here is plain and testable.
 """
@@ -6,7 +6,7 @@ No Home Assistant imports, so every rule here is plain and testable.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, fields
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 import json
 import re
 from typing import Any
@@ -25,7 +25,9 @@ UNCONFIRMED_FINAL = 24 * 3600.0
 WAITING_RENOTICE = 72 * 3600.0
 DROP = 30 * 24 * 3600.0
 STATUS_EVERY = 300.0  # a backstop for a lost push (operator, 2026-12-14)
-MORNING = time(9, 0)
+MORNING = time(9, 0)  # local wall-clock hour a held result goes to the phones; see release_at
+NOON = time(12, 0)  # a hold that begins before this is released at 09:00 the same day; see release_at
+FRESH = 15 * 60.0  # a task that finishes within this many seconds of `started` (the request) is not held (operator, 2026-12-14)
 
 # Every state an entry can hold (design §7's table, rev 46's `waiting`).
 PENDING, RUNNING, WAITING, HELD = "pending", "running", "waiting", "held"
@@ -59,6 +61,7 @@ class Entry:
     waiting_since: float | None = None
     renoticed: bool = False
     held: bool = False
+    held_at: float | None = None  # when the night hold began; the release step counts from it
     late: bool = False
     gave_up: bool = False
     last_status: float | None = None
@@ -127,11 +130,18 @@ def next_delay(deliver: str, failed: int) -> int | None:
     return (_ROOM_DELAYS if deliver == "room" else _PHONE_DELAYS).get(failed)
 
 
-def hold_decision(night: bool, presence: str | None, satellite_up: bool, now: datetime) -> str:
-    """Design §7, "When": the first step that applies decides. announce, phone or hold."""
+def release_at(held_at: datetime) -> datetime:
+    """09:00 of the morning that ends the hold's night: the same day for a hold that began before
+    noon (the night just ending), the next day for one that began at noon or later."""
+    morning = held_at.replace(hour=MORNING.hour, minute=MORNING.minute, second=0, microsecond=0)
+    return morning if held_at.time() < NOON else morning + timedelta(days=1)
+
+
+def hold_decision(night: bool, presence: str | None, satellite_up: bool, now: datetime, held_at: datetime) -> str:
+    """Design §6.5, "The night hold": the first step that applies decides. announce, phone or hold."""
     if not night and presence == "on" and satellite_up:
         return "announce"
-    if now.time() >= MORNING:
+    if now >= release_at(held_at):
         return "phone"
     if night:
         return "hold"

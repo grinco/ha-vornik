@@ -447,8 +447,8 @@ class WorkManager:
     async def _handle_end(self, e: work.Entry) -> None:
         if e.state == work.WAITING:
             e.state = work.RUNNING
-        if self._night() and e.deliver == "room":
-            e.state, e.held = work.HELD, True
+        if self._night() and e.deliver == "room" and _now() - e.started > work.FRESH:
+            e.state, e.held, e.held_at = work.HELD, True, _now()
             await self._save()
             await self._decide_hold(e)
             return
@@ -569,7 +569,11 @@ class WorkManager:
             self._busy.discard(e.run_ref)
 
     async def _decide_hold(self, e: work.Entry) -> None:
-        action = work.hold_decision(self._night(), self._presence(e.area), self._satellite_up(e), dt_util.now())
+        # An entry without held_at (stored by 0.3.2) counts its hold from the request.
+        stamp = e.held_at if e.held_at is not None else e.started
+        held_at = dt_util.as_local(dt_util.utc_from_timestamp(stamp))
+        action = work.hold_decision(self._night(), self._presence(e.area), self._satellite_up(e), dt_util.now(), held_at)
+        _LOGGER.debug("work: %s hold decision %s (held at %s)", e.run_ref[:8], action, held_at.isoformat())
         if action == "announce":
             await self._attempt(e)
         elif action == "phone":

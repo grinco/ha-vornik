@@ -95,27 +95,41 @@ def test_ladder_delays(deliver, failed, minutes) -> None:
 # ---------------------------------------------------------------- the night hold
 
 
-def _at(hour: int, minute: int = 0) -> datetime:
-    return datetime(2026, 12, 15, hour, minute)
+def _at(hour: int, minute: int = 0, day: int = 15) -> datetime:
+    return datetime(2026, 12, day, hour, minute)
+
+
+EARLY = _at(6)  # the hold began at 06:00, so 09:00 the same day releases it
 
 
 @pytest.mark.parametrize(
-    ("night", "presence", "sat_up", "when", "action"),
+    ("night", "presence", "sat_up", "when", "held_at", "action"),
     [
-        (False, "on", True, _at(7), "announce"),        # 1
-        (False, "on", True, _at(10), "announce"),       # 1 wins over 2
-        (True, "on", True, _at(9), "phone"),            # 2, at 09:00 exactly
-        (False, "off", True, _at(9), "phone"),          # 2
-        (True, "on", True, _at(8, 59), "hold"),         # 3
-        (False, "on", False, _at(8), "phone"),          # 4, satellite down
-        (False, "unavailable", True, _at(8), "phone"),  # 4
-        (False, "unknown", True, _at(8), "phone"),      # 4
-        (False, None, True, _at(8), "phone"),           # 4, no presence sensor
-        (False, "off", True, _at(8), "hold"),           # 5
+        (False, "on", True, _at(7), EARLY, "announce"),        # 1
+        (False, "on", True, _at(10), EARLY, "announce"),       # 1 wins over 2
+        (True, "on", True, _at(9), EARLY, "phone"),            # 2, at 09:00 exactly
+        (False, "off", True, _at(9), EARLY, "phone"),          # 2
+        (True, "on", True, _at(8, 59), EARLY, "hold"),         # 3
+        (False, "on", False, _at(8), EARLY, "phone"),          # 4, satellite down
+        (False, "unavailable", True, _at(8), EARLY, "phone"),  # 4
+        (False, "unknown", True, _at(8), EARLY, "phone"),      # 4
+        (False, None, True, _at(8), EARLY, "phone"),           # 4, no presence sensor
+        (False, "off", True, _at(8), EARLY, "hold"),           # 5
+        # Issue #2: a hold that begins in the evening waits for the NEXT 09:00.
+        (True, "on", True, _at(22, 30), _at(22, 26), "hold"),           # 3, not 2
+        (False, "off", True, _at(22, 30), _at(22, 26), "hold"),         # 5, not 2
+        (True, "on", True, _at(8, 59, 16), _at(22, 26), "hold"),        # 3, next morning
+        (True, "on", True, _at(9, 0, 16), _at(22, 26), "phone"),        # 2, next 09:00
+        # A hold that begins before noon belongs to the night just ending: released at once.
+        (True, "on", True, _at(9, 31), _at(9, 30), "phone"),            # 2, began 09:30
+        (True, "on", True, _at(11, 59), _at(11, 59), "phone"),          # 2, began 11:59
+        # From noon on, it belongs to the coming night: the next day's 09:00.
+        (True, "on", True, _at(23, 0), _at(12, 0), "hold"),             # 3, began 12:00
+        (True, "on", True, _at(9, 0, 16), _at(12, 0), "phone"),         # 2, next 09:00
     ],
 )
-def test_hold_decision(night, presence, sat_up, when, action) -> None:
-    assert work.hold_decision(night, presence, sat_up, when) == action
+def test_hold_decision(night, presence, sat_up, when, held_at, action) -> None:
+    assert work.hold_decision(night, presence, sat_up, when, held_at) == action
 
 
 # ---------------------------------------------------------------- broker inputs

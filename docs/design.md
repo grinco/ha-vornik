@@ -1,6 +1,6 @@
 # ha-vornik: design
 
-Status: as built in 0.3.2 (2026-12-14). This is the integration's own design. It was moved
+Status: as built in 0.3.3 (2026-12-14). This is the integration's own design. It was moved
 here from the design of the first household that runs it,
 [`docs/vornik-household-design.md`](https://github.com/grinco/homeassistant-config-v2/blob/master/docs/vornik-household-design.md)
 in `grinco/homeassistant-config-v2`. That document keeps the household's choices (which
@@ -318,13 +318,27 @@ A room attempt goes to the phone when the satellite is `unavailable`.
   announcement.
 
 **The night hold.** A room-route result that ends while the night entity is `armed_night` is
-held. A held entry is decided by these steps, in order; the first that applies decides:
+held, unless it ends within 15 minutes of the request (strictly: 900 s or less after `started`).
+Such a result is delivered as usual, by day or night. The rule measures how quickly the task
+finished; it does not track the asker, and expects that whoever asked is still there (operator,
+2026-12-14). A held entry is decided by these steps, in order; the first that applies
+decides:
 
 1. night off, presence `on`, satellite up: **announce now**;
-2. otherwise, at 09:00 or later: **send to the phone**, marked "Held overnight:";
+2. otherwise, once 09:00 of the morning that ends the hold's night has come: **send to the
+   phone**, marked "Held overnight:". A hold that began (`held_at`) before noon belongs to the
+   night just ending, so its morning is that day's 09:00 (at once if already past); one that
+   began at noon or later waits for 09:00 the next day. (Before 0.3.3 this step compared the
+   clock only, so any result held after 09:00 went to the phones at once: ha-vornik issue #2,
+   2026-12-14.)
 3. otherwise night on: **keep holding**;
 4. otherwise satellite down, or presence unknown or missing: **send to the phone**;
 5. otherwise: **keep holding**.
+
+09:00 is local wall-clock time, so it stays 09:00 across a DST change. `held_at` is set when
+the entry is held, and only then. An entry stored by 0.3.2 has no
+`held_at` and counts from `started`. Step 1 is unchanged: a result held overnight is announced in
+its room once night mode ends and someone is in that room.
 
 Presence is the area's Magic Areas `binary_sensor.*_area_state` entity. Holds are evaluated
 every minute, and on any change of the night entity or of a held entry's satellite or presence

@@ -498,6 +498,8 @@ async def test_retry_succeeds_on_the_phone_at_attempt_four(hass: HomeAssistant, 
 
 # ---------------------------------------------------------------- night hold
 
+NOT_FRESH = timedelta(minutes=16)  # past work.FRESH: a result this late is held at night
+
 
 async def test_night_holds_then_announces_when_night_ends(hass: HomeAssistant, house, hass_client_no_auth, freezer) -> None:
     freezer.move_to(dt_util.as_utc(dt_util.now().replace(hour=6, minute=0, second=0, microsecond=0)))
@@ -507,6 +509,7 @@ async def test_night_holds_then_announces_when_night_ends(hass: HomeAssistant, h
     await _start(hass, entry)
     [e] = _mgr(entry).entries.values()
     hass.states.async_set(NIGHT, "armed_night")
+    freezer.tick(NOT_FRESH)
     fake.finish("task_1")
     await _push(hass, client, entry, e.push_token, {"task_id": "task_1", "state": "completed"})
     assert e.state == "held" and house["announce"] == [] and house["phone"] == []
@@ -516,13 +519,14 @@ async def test_night_holds_then_announces_when_night_ends(hass: HomeAssistant, h
 
 
 async def test_held_result_goes_to_the_phone_at_nine(hass: HomeAssistant, house, hass_client_no_auth, freezer) -> None:
-    freezer.move_to(dt_util.as_utc(dt_util.now().replace(hour=8, minute=58, second=0, microsecond=0)))
+    freezer.move_to(dt_util.as_utc(dt_util.now().replace(hour=8, minute=42, second=0, microsecond=0)))
     fake = FakeWork()
     entry = await setup_entry(hass, fake, options=OPTIONS)
     client = await hass_client_no_auth()
     await _start(hass, entry)
     [e] = _mgr(entry).entries.values()
     hass.states.async_set(NIGHT, "armed_night")
+    freezer.tick(NOT_FRESH)  # 08:58
     fake.finish("task_1")
     await _push(hass, client, entry, e.push_token, {"task_id": "task_1", "state": "completed"})
     assert e.state == "held"
@@ -530,6 +534,99 @@ async def test_held_result_goes_to_the_phone_at_nine(hass: HomeAssistant, house,
     await _mgr(entry).async_tick()
     assert e.state == "delivered" and house["announce"] == []
     assert "held" in house["phone"][0].data["message"].lower()
+
+
+async def test_a_fresh_result_is_spoken_at_night_where_it_was_asked(hass: HomeAssistant, house, hass_client_no_auth, freezer) -> None:
+    """Issue #2 (2026-12-14): a result ending 14 minutes after the request is announced in its
+    room, not held, even with the night entity armed."""
+    freezer.move_to(dt_util.as_utc(dt_util.now().replace(hour=22, minute=24, second=0, microsecond=0)))
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    client = await hass_client_no_auth()
+    hass.states.async_set(NIGHT, "armed_night")
+    await _start(hass, entry)
+    [e] = _mgr(entry).entries.values()
+    freezer.tick(timedelta(minutes=14))
+    fake.finish("task_1")
+    await _push(hass, client, entry, e.push_token, {"task_id": "task_1", "state": "completed"})
+    assert e.state == "delivered" and len(house["announce"]) == 1 and house["phone"] == []
+    assert not e.held
+
+
+@pytest.mark.parametrize(("after", "held"), [(timedelta(seconds=900), False), (timedelta(seconds=901), True)])
+async def test_the_fresh_window_ends_at_fifteen_minutes(hass: HomeAssistant, house, hass_client_no_auth, freezer, after, held) -> None:
+    freezer.move_to(dt_util.as_utc(dt_util.now().replace(hour=23, minute=0, second=0, microsecond=0)))
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    client = await hass_client_no_auth()
+    hass.states.async_set(NIGHT, "armed_night")
+    await _start(hass, entry)
+    [e] = _mgr(entry).entries.values()
+    freezer.tick(after)
+    fake.finish("task_1")
+    await _push(hass, client, entry, e.push_token, {"task_id": "task_1", "state": "completed"})
+    assert e.held is held and len(house["announce"]) == (0 if held else 1)
+
+
+async def test_an_evening_hold_waits_for_the_next_morning(hass: HomeAssistant, house, hass_client_no_auth, freezer) -> None:
+    """Issue #2 (2026-12-14): the release step compared the clock with 09:00, so a hold that
+    began in the evening went to the phones at the next tick instead of waiting for morning."""
+    freezer.move_to(dt_util.as_utc(dt_util.now().replace(hour=22, minute=0, second=0, microsecond=0)))
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    client = await hass_client_no_auth()
+    hass.states.async_set(NIGHT, "armed_night")
+    await _start(hass, entry)
+    [e] = _mgr(entry).entries.values()
+    freezer.tick(timedelta(minutes=20))
+    fake.finish("task_1")
+    await _push(hass, client, entry, e.push_token, {"task_id": "task_1", "state": "completed"})
+    freezer.tick(timedelta(minutes=5))
+    await _mgr(entry).async_tick()
+    assert e.state == "held" and house["announce"] == [] and house["phone"] == []
+    freezer.tick(timedelta(hours=10, minutes=34))  # 08:59 the next day
+    await _mgr(entry).async_tick()
+    assert e.state == "held"
+    freezer.tick(timedelta(minutes=1))  # 09:00
+    await _mgr(entry).async_tick()
+    assert e.state == "delivered" and "held" in house["phone"][0].data["message"].lower()
+
+
+async def test_a_hold_that_begins_after_nine_in_the_morning_is_released_at_once(hass: HomeAssistant, house, hass_client_no_auth, freezer) -> None:
+    """Asked at 08:40, ended 09:00:30 with night still on: the morning has come, so the phone."""
+    freezer.move_to(dt_util.as_utc(dt_util.now().replace(hour=8, minute=40, second=0, microsecond=0)))
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    client = await hass_client_no_auth()
+    hass.states.async_set(NIGHT, "armed_night")
+    await _start(hass, entry)
+    [e] = _mgr(entry).entries.values()
+    freezer.tick(timedelta(minutes=20, seconds=30))  # 09:00:30
+    fake.finish("task_1")
+    await _push(hass, client, entry, e.push_token, {"task_id": "task_1", "state": "completed"})
+    assert e.state == "delivered" and "held" in house["phone"][0].data["message"].lower()
+
+
+async def test_the_morning_release_counts_from_when_the_hold_began(hass: HomeAssistant, house, hass_client_no_auth, freezer) -> None:
+    """Asked at 11:50, held at 12:10: released at 09:00 the next day, not that morning. An entry
+    stored by 0.3.2 has no held_at and counts from the request instead."""
+    freezer.move_to(dt_util.as_utc(dt_util.now().replace(hour=11, minute=50, second=0, microsecond=0)))
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    client = await hass_client_no_auth()
+    hass.states.async_set(NIGHT, "armed_night")
+    await _start(hass, entry)
+    [e] = _mgr(entry).entries.values()
+    freezer.tick(timedelta(minutes=20))  # 12:10
+    fake.finish("task_1")
+    await _push(hass, client, entry, e.push_token, {"task_id": "task_1", "state": "completed"})
+    held_at = e.held_at
+    freezer.tick(timedelta(minutes=1))
+    await _mgr(entry).async_tick()
+    assert e.state == "held" and house["phone"] == [] and e.held_at == held_at
+    e.held_at = None  # as stored by 0.3.2: counts from 11:50, before noon, so released at once
+    await _mgr(entry).async_tick()
+    assert e.state == "delivered"
 
 
 # ---------------------------------------------------------------- waiting and giving up
@@ -649,6 +746,7 @@ async def test_held_retry_is_not_repeated_by_a_house_change(hass: HomeAssistant,
     await _start(hass, entry)
     [e] = _mgr(entry).entries.values()
     hass.states.async_set(NIGHT, "armed_night")
+    freezer.tick(NOT_FRESH)
     fake.finish("task_1")
     await _push(hass, client, entry, e.push_token, {"task_id": "task_1", "state": "completed"})
     hass.services.async_remove("assist_satellite", "announce")

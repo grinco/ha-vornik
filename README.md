@@ -95,8 +95,9 @@ It registers four tools:
   removed from what is spoken or sent to a phone, and kept in what the assistant reads back.
 - Vornik pushes when a task ends; Home Assistant also reads each open task's status every 5
   minutes, in case a push is lost.
-- At night it is held, then announced when night mode ends and someone is in the room, or sent
-  to the phone at 09:00.
+- At night it is held, unless the task finished within 15 minutes of the request. A held
+  result is announced when night mode ends and someone is in the room, or sent to the phone at
+  09:00 the next morning, or at once if the hold began before noon and 09:00 has passed.
 - A failed delivery is retried: three times in the room, then three times on the phone. Then a
   repair issue is raised.
 - A task that waits for you in Vornik is told to the phones, and told again after 72 hours.
