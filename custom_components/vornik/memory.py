@@ -113,7 +113,7 @@ def _local(when: datetime, now: datetime) -> datetime:
 
 
 def age_words(when: datetime, now: datetime) -> str:
-    """How long ago, in words Lara can say."""
+    """How long ago, in words the assistant can say."""
     days = (now.date() - _local(when, now).date()).days
     if days == 0:
         return "today"
@@ -216,7 +216,7 @@ def choose(entries: list[Entry], which: str) -> Entry | None:
 
 
 def which_one(entries: list[Entry]) -> str:
-    """The question Lara asks when it is not clear which note is meant."""
+    """The question the assistant asks when it is not clear which note is meant."""
     parts = [e.text if len(e.text) <= CHOICE_CHARS else e.text[: CHOICE_CHARS - 1] + "…"
              for e in entries[:3]]
     return "Which one: " + "; ".join(parts)

@@ -37,14 +37,14 @@ client in Vornik and add it under *Application credentials*. Keys minted that wa
 every tool their scopes allow, until Vornik can narrow them.
 
 The entry registers the API only if the key is offered both `recall` and `remember` **and**
-`whoami` names the `household` project. Otherwise it raises a repair issue and Lara gets no memory tools.
+`whoami` names the `household` project. Otherwise it raises a repair issue and the assistant gets no memory tools.
 
 ## Behaviour
 
 - Each tool call is bounded at 4 seconds, including any token refresh. It is never retried.
-  If Vornik does not answer, Lara says she can't reach her memory. Vornik's own error text is
+  If Vornik does not answer, the assistant says it can't reach its memory. Vornik's own error text is
   logged and never shown to the model.
-- Each note is marked unverified, and Lara says so when she notes it.
+- Each note is marked unverified, and the assistant says so when it notes it.
 - `correct` reaches only recent notes on the same device; an older one is reached by asking
   about it first. Typed chat without a device shares one list.
 - Each `correct` outcome is logged at INFO with the note's id only (never its text), so
@@ -62,11 +62,11 @@ broker key, which sends them as the workflow's one text input.
 1. Mint a key on the work project, and list the Home Assistant host in that project's
    `companion_push.allowed_cidrs`. Vornik posts to Home Assistant's webhook when a task ends.
 2. Add it as a second Vornik entry (*A companion key on the local network*).
-3. In the entry's options, turn on **Lara may start work** and pick at least one phone. The
+3. In the entry's options, turn on **The assistant may start work** and pick at least one phone. The
    rest is optional:
    - the night-mode alarm panel (`armed_night` holds results until morning);
    - which satellites may start work (none listed: all);
-   - which workflows Lara may start (none listed: all);
+   - which workflows the assistant may start (none listed: all);
    - which workflows are never spoken in a room;
    - the default workflow;
    - the most tasks started a day (20).
