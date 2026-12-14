@@ -52,6 +52,46 @@ The entry registers the API only if the key is offered both `recall` and `rememb
 - A static key is sent as a bearer token. Over plain HTTP, keep Vornik's port reachable only
   from the Home Assistant host.
 
+## Work (stage 2)
+
+A second entry, with a **work key**, lets the assistant hand work to Vornik and tell you the
+result when it is done. A work key is offered `delegate`, `status`, `result` and `catalog`, and
+no memory tools. It may be an ordinary companion key, which sends your words as the prompt, or a
+broker key, which sends them as the workflow's one text input.
+
+1. Mint a key on the work project, and list the Home Assistant host in that project's
+   `companion_push.allowed_cidrs`. Vornik posts to Home Assistant's webhook when a task ends.
+2. Add it as a second Vornik entry (*A companion key on the local network*).
+3. In the entry's options, turn on **Lara may start work** and pick at least one phone. The
+   rest is optional:
+   - the night-mode alarm panel (`armed_night` holds results until morning);
+   - which satellites may start work (none listed: all);
+   - which workflows Lara may start (none listed: all);
+   - which workflows are never spoken in a room;
+   - the default workflow;
+   - the most tasks started a day (20).
+4. Select **Vornik work** in the conversation agent, next to Vornik memory.
+
+It registers four tools:
+
+- **start_work**: starts a workflow with the request.
+- **work_status**: lists the work started in the last week.
+- **work_result**: reads a finished result aloud, marked as untrusted quoted text.
+- **send_result_to_phone**: sends the whole result to the phones.
+
+**How results come back:**
+
+- A finished result is announced on the satellite that asked: its `speech` field, or "ready"
+  with the full text sent to the phone. With no room, it goes to the phone.
+- At night it is held, then announced when night mode ends and someone is in the room, or sent
+  to the phone at 09:00.
+- A failed delivery is retried: three times in the room, then three times on the phone. Then a
+  repair issue is raised.
+- A task that waits for you in Vornik is told to the phones, and told again after 72 hours.
+- A task still running after 6 hours is cancelled.
+- A workflow that can write (one that declares `proposes`) is never started and never offered.
+- Home Assistant needs an internal URL, which Vornik must be able to reach.
+
 ## Development
 
 ```bash

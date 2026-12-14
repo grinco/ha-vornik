@@ -9,14 +9,32 @@ import aiohttp
 import probatio
 
 from homeassistant.components.application_credentials import AuthorizationServer
-from homeassistant.config_entries import ConfigFlowResult
+from homeassistant.config_entries import ConfigEntry, ConfigFlowResult, OptionsFlow
+from homeassistant.core import callback
+from homeassistant.helpers import selector
 from homeassistant.helpers import config_entry_oauth2_flow
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from yarl import URL
 
 from .application_credentials import authorization_server_context
 from .client import VornikAuthError, VornikClient, VornikError
-from .const import CONF_API_KEY, CONF_AUTHORIZATION_URL, CONF_TOKEN_URL, CONF_URL, DOMAIN, MCP_PATH
+from .const import (
+    CONF_API_KEY,
+    CONF_AUTHORIZATION_URL,
+    CONF_DEFAULT_WORKFLOW,
+    CONF_NIGHT_ENTITY,
+    CONF_PHONE_ONLY,
+    CONF_PHONES,
+    CONF_TASKS_PER_DAY,
+    CONF_TOKEN_URL,
+    CONF_URL,
+    CONF_WORK_DEVICES,
+    CONF_WORK_ENABLED,
+    CONF_WORKFLOWS,
+    DOMAIN,
+    MCP_PATH,
+)
+from .work import DAY_BOUND
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -70,6 +88,11 @@ class VornikFlowHandler(config_entry_oauth2_flow.AbstractOAuth2FlowHandler, doma
     @property
     def logger(self) -> logging.Logger:
         return _LOGGER
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
+        return VornikOptionsFlow()
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         return self.async_show_menu(step_id="user", menu_options=["api_key", "oauth"])
@@ -141,3 +164,73 @@ class VornikFlowHandler(config_entry_oauth2_flow.AbstractOAuth2FlowHandler, doma
 
     async def async_oauth_create_entry(self, data: dict[str, Any]) -> ConfigFlowResult:
         return self.async_create_entry(title="Vornik", data={**self.data, **data})
+
+
+class VornikOptionsFlow(OptionsFlow):
+    """Stage 2's settings, on a work key's entry (design §15.2, §15.4)."""
+
+    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        runtime = getattr(self.config_entry, "runtime_data", None)
+        if runtime is None or runtime.kind != "work":
+            return self.async_abort(reason="not_work_key")
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            if user_input.get(CONF_WORK_ENABLED) and not user_input.get(CONF_PHONES):
+                errors[CONF_PHONES] = "phone_needed"
+            else:
+                return self.async_create_entry(data=user_input)
+        workflows = await self._workflows(runtime.client)
+        phones = sorted(
+            s for s in self.hass.services.async_services_for_domain("notify") if s.startswith("mobile_app_")
+        )
+        current = user_input or self.config_entry.options
+        wf_select = selector.SelectSelector(selector.SelectSelectorConfig(
+            options=[selector.SelectOptionDict(value=w, label=w) for w in workflows],
+            multiple=True, mode=selector.SelectSelectorMode.LIST, custom_value=False,
+        ))
+        schema: dict[Any, Any] = {
+            probatio.Optional(CONF_WORK_ENABLED, default=current.get(CONF_WORK_ENABLED, False)): bool,
+            probatio.Optional(CONF_PHONES, default=current.get(CONF_PHONES, [])): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=[selector.SelectOptionDict(value=p, label=p) for p in phones],
+                    multiple=True, mode=selector.SelectSelectorMode.LIST,
+                )
+            ),
+            probatio.Optional(
+                CONF_NIGHT_ENTITY,
+                description={"suggested_value": current.get(CONF_NIGHT_ENTITY)},
+            ): selector.EntitySelector(selector.EntitySelectorConfig(domain="alarm_control_panel")),
+            probatio.Optional(CONF_WORK_DEVICES, default=current.get(CONF_WORK_DEVICES, [])): selector.DeviceSelector(
+                selector.DeviceSelectorConfig(
+                    multiple=True, entity=[selector.EntityFilterSelectorConfig(domain="assist_satellite")]
+                )
+            ),
+            probatio.Optional(CONF_WORKFLOWS, default=current.get(CONF_WORKFLOWS, [])): wf_select,
+            probatio.Optional(CONF_PHONE_ONLY, default=current.get(CONF_PHONE_ONLY, [])): wf_select,
+            probatio.Optional(
+                CONF_DEFAULT_WORKFLOW,
+                description={"suggested_value": current.get(CONF_DEFAULT_WORKFLOW)},
+            ): selector.SelectSelector(selector.SelectSelectorConfig(
+                options=[selector.SelectOptionDict(value=w, label=w) for w in workflows],
+                mode=selector.SelectSelectorMode.DROPDOWN,
+            )),
+            probatio.Optional(
+                CONF_TASKS_PER_DAY, default=current.get(CONF_TASKS_PER_DAY, DAY_BOUND)
+            ): selector.NumberSelector(selector.NumberSelectorConfig(
+                min=1, max=200, step=1, mode=selector.NumberSelectorMode.BOX,
+            )),
+        }
+        return self.async_show_form(step_id="init", data_schema=probatio.Schema(schema), errors=errors)
+
+    @staticmethod
+    async def _workflows(client: VornikClient) -> list[str]:
+        """The key's workflows that write nothing; empty when Vornik does not answer."""
+        try:
+            cat = await client.call("catalog", {})
+        except VornikError as err:
+            _LOGGER.warning("Vornik catalog failed: %s", err)
+            return []
+        return [
+            w["id"] for w in cat.get("workflows") or []
+            if isinstance(w, dict) and isinstance(w.get("id"), str) and not w.get("proposes")
+        ]

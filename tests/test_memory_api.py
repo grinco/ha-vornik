@@ -47,7 +47,8 @@ async def test_memory_key_registers_exactly_three_tools(hass: HomeAssistant) -> 
 
 
 @pytest.mark.parametrize(
-    "tools", [["recall", "recent_memory", "delegate"], BROKER_TOOLS], ids=["no remember", "broker"]
+    "tools", [["recall", "recent_memory", "delegate"], ["delegate", "status", "list"]],
+    ids=["no remember", "no catalog"],
 )
 async def test_other_key_registers_no_api_and_one_issue(hass: HomeAssistant, tools) -> None:
     fake = FakeVornik(tools)

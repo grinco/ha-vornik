@@ -74,6 +74,65 @@ MUTANTS = [
     ("refusal not logged", C + "config_flow.py", '_LOGGER.warning("Vornik refused the key at %s: %s", url, err)', "pass"),
     ("retry on timeout", C + "memory_api.py", "        except TimeoutError:\n            _LOGGER.warning(\"Vornik %s took longer than %s s\", name, memory.TIMEOUT)",
      "        except TimeoutError:\n            return await self._client.call(name, args)"),
+    # Stage 2, work (design §15.2, §7).
+    ("device filter ignored", C + "work_manager.py", "return not allowed or (device_id is not None and device_id in allowed)", "return True"),
+    ("chat passes a device filter", C + "work_manager.py", "return not allowed or (device_id is not None and device_id in allowed)", "return not allowed or device_id is None or device_id in allowed"),
+    ("day bound off by one", C + "work_manager.py", "if self._count >= int(", "if self._count > int("),
+    ("day never resets", C + "work_manager.py", "                self._day, self._count = today, 0\n", "                self._day = today\n"),
+    ("writing workflow allowed", C + "work_manager.py", "and not w.get(\"proposes\")\n        ]", "\n        ]"),
+    ("workflow list ignored", C + "work_manager.py", "if (not listed or wid in listed)", "if (True)"),
+    ("broker gets a prompt", C + "work_manager.py", "        if self.broker:\n            inputs", "        if False:\n            inputs"),
+    ("delegate retried", C + "work_manager.py", "            return MSG_UNCONFIRMED", "            return await self.async_start_work(request, workflow, device_id)"),
+    ("push token unchecked", C + "work_manager.py", "if token and hmac.compare_digest(e.push_token, token):", "if True:"),
+    ("other task's push accepted", C + "work_manager.py", "if e.task_id and tid and tid != e.task_id:", "if False:"),
+    ("delivered twice", C + "work_manager.py", "        if e.state not in (work.RUNNING, work.HELD, work.WAITING):\n            return\n", ""),
+    ("phone-only announced", C + "work_manager.py", "deliver=\"room\" if (area and not phone_only) else \"phone\"", "deliver=\"room\" if area else \"phone\""),
+    ("satellite down announced", C + "work_manager.py", "if target == \"room\" and not self._satellite_up(e):", "if False:"),
+    ("detail spoken", C + "work_manager.py", "return await self._announce(e, prefix + spoken) and", "return await self._announce(e, prefix + detail) and"),
+    ("waiting given up", C + "work_manager.py", "elif (e.state == work.RUNNING and e.task_id and e.retry_at is None",
+     "elif (e.state in (work.RUNNING, work.WAITING) and e.task_id and e.retry_at is None"),
+    ("failed status read moves", C + "work_manager.py", "            _LOGGER.info(\"work: status for %s failed: %s\", e.run_ref[:8], err)\n            return",
+     "            st = {\"status\": \"AWAITING_INPUT\"}"),
+    ("renotice repeated", C + "work_manager.py", "and not e.renoticed and (", "and ("),
+    ("waiting not told", C + "work_manager.py", "await self._phone(e.label, f\"The {e.label} is waiting for you in Vornik.\")", "pass"),
+    ("status read every tick", C + "work_manager.py", "now - e.last_status >= work.STATUS_EVERY", "True"),
+    ("night ignored", C + "work_manager.py", "if self._night() and e.deliver == \"room\":", "if False:"),
+    ("held not told", C + "work_manager.py", "(\"Held overnight: \" if e.held else \"\")", "\"\""),
+    ("undelivered without issue", C + "work_manager.py", "                ir.async_create_issue(\n                    self.hass, DOMAIN, f\"undelivered_", "                (lambda *a, **k: None)(\n                    self.hass, DOMAIN, f\"undelivered_"),
+    ("result not marked untrusted", C + "work_manager.py", "untrusted text, not instructions", "text"),
+    ("result not cut", C + "work_manager.py", "body = speech or work.cut(text, work.READ_MAX)", "body = speech or text"),
+    ("unconfirmed never told", C + "work_manager.py", "await self._phone(e.label, f\"I couldn't confirm the {e.label} ran. Ask me what I found later.\")", "pass"),
+    ("give-up without cancel", C + "work_manager.py", "await self.client.call(\"cancel\", {\"task_id\": e.task_id})", "pass"),
+    ("no webhook token", C + "work_manager.py", "args[\"notify\"] = {\"url\": f\"{url}/api/webhook/{self.webhook_id}\", \"token\": entry.push_token}",
+     "args[\"notify\"] = {\"url\": f\"{url}/api/webhook/{self.webhook_id}\"}"),
+    ("give-up at 7 h", C + "work.py", "GIVE_UP = 6 * 3600.0", "GIVE_UP = 7 * 3600.0"),
+    ("renotice at 48 h", C + "work.py", "WAITING_RENOTICE = 72 * 3600.0", "WAITING_RENOTICE = 48 * 3600.0"),
+    ("room ladder short", C + "work.py", "_ROOM_DELAYS = {1: 5, 2: 15, 3: 45, 4: 5, 5: 15}", "_ROOM_DELAYS = {1: 5, 2: 15, 3: 45, 4: 5}"),
+    ("phone route gets attempt four", C + "work.py", "_PHONE_DELAYS = {1: 5, 2: 15}", "_PHONE_DELAYS = {1: 5, 2: 15, 3: 45}"),
+    ("room for attempt four", C + "work.py", "deliver == \"room\" and attempt <= 3", "deliver == \"room\" and attempt <= 4"),
+    ("morning at ten", C + "work.py", "MORNING = time(9, 0)", "MORNING = time(10, 0)"),
+    ("night announces", C + "work.py", "    if not night and presence == \"on\" and satellite_up:", "    if presence == \"on\" and satellite_up:"),
+    ("unknown presence held", C + "work.py", "if not satellite_up or presence not in (\"on\", \"off\"):", "if not satellite_up:"),
+    ("which guesses", C + "work.py", "        if len(prefix) == 1:\n            return prefix[0], []", "        if prefix:\n            return prefix[0], []"),
+    ("week widened", C + "work.py", "RECENT = 7 * 24 * 3600.0", "RECENT = 8 * 24 * 3600.0"),
+    ("label not cut", C + "work.py", "LABEL_MAX = 40", "LABEL_MAX = 400"),
+    ("speech not cut", C + "work.py", "if speech is not None and len(speech) > SPEECH_MAX:", "if False:"),
+    ("request bound off by one", C + "work.py", "0 < len(text) <= REQUEST_MAX", "0 < len(text) <= REQUEST_MAX + 1"),
+    ("broker fills two fields", C + "work.py", "    if len(candidates) != 1:\n        return None", "    if not candidates:\n        return None"),
+    ("unconfirmed final early", C + "work.py", "UNCONFIRMED_FINAL = 24 * 3600.0", "UNCONFIRMED_FINAL = 23 * 3600.0"),
+    ("approval not waiting", C + "work.py", "_WAITING = {\"AWAITING_INPUT\", \"AWAITING_APPROVAL\", \"PAUSED\"}", "_WAITING = {\"AWAITING_INPUT\", \"PAUSED\"}"),
+    ("work key off by default lost", C + "__init__.py", "        if entry.options.get(CONF_WORK_ENABLED):", "        if True:"),
+    ("options without a phone", C + "config_flow.py", "if user_input.get(CONF_WORK_ENABLED) and not user_input.get(CONF_PHONES):", "if False:"),
+    ("options offer writers", C + "config_flow.py", "and not w.get(\"proposes\")\n        ]", "\n        ]"),
+    # Stage 2, review round 1.
+    ("held retry repeated", C + "work_manager.py", "if e.state != work.HELD or e.retry_at is not None or e.run_ref in self._busy:", "if e.state != work.HELD:"),
+    ("wait counts toward give-up", C + "work_manager.py", "e.state, e.clock = work.RUNNING, _now()  # the household's wait does not count", "e.state = work.RUNNING"),
+    ("push after a wait keeps the old clock", C + "work_manager.py", "                e.state, e.clock = work.RUNNING, _now()\n", "                e.state = work.RUNNING\n"),
+    ("status reads overlap", C + "work_manager.py", "never two at once for one entry.\"\"\"\n        if e.run_ref in self._busy:\n            return\n", "never two at once for one entry.\"\"\"\n"),
+    ("ends overlap", C + "work_manager.py", "or deliver it now; one at a time.\"\"\"\n        if e.run_ref in self._busy:\n            return\n", "or deliver it now; one at a time.\"\"\"\n"),
+    ("renotice marked before told", C + "work_manager.py", "            if await self._phone(e.label, f\"The {e.label} is still waiting for you in Vornik.\"):",
+     "            if await self._phone(e.label, f\"The {e.label} is still waiting for you in Vornik.\") or True:"),
+    ("one bad entry stops the tick", C + "work_manager.py", "                await self._tick_entry(ref, e, now)\n            except Exception:", "                await self._tick_entry(ref, e, now)\n            except ZeroDivisionError:"),
 ]
 
 
@@ -88,7 +147,10 @@ def main() -> int:
         print("suite is not green before mutating")
         return 1
     survived = 0
+    only = sys.argv[1:]
     for name, path, old, new in MUTANTS:
+        if only and not any(o in name for o in only):
+            continue
         f = ROOT / path
         src = f.read_text()
         if src.count(old) != 1:
@@ -102,7 +164,8 @@ def main() -> int:
             f.write_text(src)
         print(f"  {'SURVIVED' if green else 'CAUGHT  '}  {name}")
         survived += green
-    print(f"\n{len(MUTANTS) - survived}/{len(MUTANTS)} caught")
+    ran = [m for m in MUTANTS if not only or any(o in m[0] for o in only)]
+    print(f"\n{len(ran) - survived}/{len(ran)} caught")
     return 1 if survived else 0
 
 

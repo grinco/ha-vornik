@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import logging
 
 from homeassistant.components.application_credentials import AuthorizationServer
@@ -19,16 +20,31 @@ from .const import (
     CONF_PROJECT,
     CONF_TOKEN_URL,
     CONF_URL,
+    CONF_WORK_ENABLED,
     DEFAULT_PROJECT,
     DOMAIN,
+    WORK_TOOLS,
 )
 from .memory_api import VornikMemoryAPI
+from .work_api import VornikWorkAPI
+from .work_manager import WorkManager
 
 _LOGGER = logging.getLogger(__name__)
 
 MEMORY_TOOLS = frozenset({"recall", "remember"})
 
-type VornikConfigEntry = ConfigEntry[VornikClient]
+
+
+@dataclass
+class VornikRuntime:
+    """What a set-up entry holds: its client, what kind of key it is, and its work manager."""
+
+    client: VornikClient
+    kind: str  # "memory", "work" or "other"
+    work: WorkManager | None = None
+
+
+type VornikConfigEntry = ConfigEntry[VornikRuntime]
 
 
 async def async_create_client(hass: HomeAssistant, entry: ConfigEntry) -> VornikClient:
@@ -72,10 +88,24 @@ async def async_setup_entry(hass: HomeAssistant, entry: VornikConfigEntry) -> bo
         project = await client.whoami()
     except VornikError as err:
         raise ConfigEntryNotReady(f"Vornik did not answer setup: {err}") from err
-    entry.runtime_data = client
     expected = entry.options.get(CONF_PROJECT, DEFAULT_PROJECT)
+    entry.runtime_data = VornikRuntime(client, "other")
+    entry.async_on_unload(entry.add_update_listener(_async_options_updated))
+
+    if WORK_TOOLS <= tools and "recall" not in tools:
+        # A work key (design §15.2): stage 2 runs only when the operator turned it on.
+        entry.runtime_data.kind = "work"
+        ir.async_delete_issue(hass, DOMAIN, _issue_id(entry))
+        if entry.options.get(CONF_WORK_ENABLED):
+            manager = WorkManager(hass, entry, client)
+            await manager.async_start()
+            entry.runtime_data.work = manager
+            entry.async_on_unload(manager.async_stop)
+            entry.async_on_unload(llm.async_register_api(hass, VornikWorkAPI(hass, entry.entry_id, manager)))
+        return True
 
     if MEMORY_TOOLS <= tools and project == expected:
+        entry.runtime_data.kind = "memory"
         ir.async_delete_issue(hass, DOMAIN, _issue_id(entry))
         entry.async_on_unload(
             llm.async_register_api(hass, VornikMemoryAPI(hass, entry.entry_id, client))
@@ -98,6 +128,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: VornikConfigEntry) -> bo
             translation_placeholders={"title": entry.title, "project": expected},
         )
     return True
+
+
+async def _async_options_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    await hass.config_entries.async_reload(entry.entry_id)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: VornikConfigEntry) -> bool:

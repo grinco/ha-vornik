@@ -9,3 +9,14 @@ CONF_API_KEY = "api_key"
 CONF_PROJECT = "project"
 DEFAULT_PROJECT = "household"
 MCP_PATH = "/api/v1/mcp/companion"
+
+# Stage 2, work (design §15.2): options of a work key's entry.
+CONF_WORK_ENABLED = "work_enabled"
+CONF_PHONES = "phones"
+CONF_NIGHT_ENTITY = "night_entity"
+CONF_WORK_DEVICES = "work_devices"
+CONF_WORKFLOWS = "workflows"
+CONF_PHONE_ONLY = "phone_only"
+CONF_DEFAULT_WORKFLOW = "default_workflow"
+CONF_TASKS_PER_DAY = "tasks_per_day"
+WORK_TOOLS = frozenset({"delegate", "status", "result", "catalog"})

@@ -1,0 +1,771 @@
+"""Stage 2, the "Vornik work" API, its webhook and its delivery (household design §15.2, §7).
+
+A fake Vornik stands in for the companion MCP endpoint; announcements and phone
+notifications are mocked services. Nothing here reaches a real Vornik or a real phone.
+"""
+
+from datetime import timedelta
+from typing import Any
+
+import pytest
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr, entity_registry as er, issue_registry as ir, llm
+from homeassistant.util import dt as dt_util
+from pytest_homeassistant_custom_component.common import async_mock_service
+
+from custom_components.vornik import work
+from custom_components.vornik.client import VornikError
+from custom_components.vornik.const import DOMAIN
+
+from .conftest import FakeVornik, setup_entry
+
+WORK_TOOLS = ["delegate", "status", "result", "list", "cancel", "catalog"]
+SAT = "assist_satellite.room_sat"
+PRESENCE = "binary_sensor.magic_areas_presence_tracking_room_area_state"
+NIGHT = "alarm_control_panel.house"
+PHONE = "mobile_app_test_phone"
+
+
+class FakeWork(FakeVornik):
+    """A work key: catalog, delegate, status, result, cancel."""
+
+    def __init__(self, broker: bool = False) -> None:
+        super().__init__(WORK_TOOLS)
+        self.project = "household-broker"
+        self.broker = broker
+        self.workflows: list[dict[str, Any]] = [
+            {"id": "deep-research", "description": "Web research.", "network_access": "possible"},
+            {"id": "mail-triage", "description": "Reads the mailbox."},
+            {"id": "pay-invoice", "description": "Pays.", "proposes": [{"action": "pay"}]},
+        ]
+        self.next_task = 0
+        self.status_of: dict[str, str] = {}
+        self.results: dict[str, dict[str, Any]] = {}
+        self.result_delay = 0.0
+
+    async def call(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
+        if name == "whoami":
+            return await super().call(name, args)
+        self.calls.append((name, dict(args)))
+        if name in self.fail_on:
+            raise self.fail_on[name]
+        if name == "catalog":
+            out = {"project": self.project, "workflows": self.workflows}
+            if self.broker:
+                out["broker"] = True
+            return out
+        if name == "delegate":
+            self.next_task += 1
+            tid = f"task_{self.next_task}"
+            self.status_of[tid] = "QUEUED"
+            return {"task_id": tid, "status": "QUEUED"}
+        if name == "status":
+            return {"task_id": args["task_id"], "status": self.status_of.get(args["task_id"], "RUNNING")}
+        if name == "result":
+            if self.result_delay:
+                import asyncio
+
+                for _ in range(int(self.result_delay)):  # yield without the (frozen) clock
+                    await asyncio.sleep(0)
+            tid = args["task_id"]
+            if tid in self.results:
+                return self.results[tid]
+            return {"task_id": tid, "status": self.status_of.get(tid, "RUNNING"), "complete": False}
+        if name == "cancel":
+            import asyncio
+
+            for _ in range(int(self.result_delay)):
+                await asyncio.sleep(0)
+            self.status_of[args["task_id"]] = "CANCELLED"
+            return {"task_id": args["task_id"], "status": "CANCELLED"}
+        return {}
+
+    def finish(self, tid: str, speech: str | None = "Two flights under 200 euros.", text: str = "Full report.") -> None:
+        self.status_of[tid] = "COMPLETED"
+        output = {"speech": speech, "body": text} if speech else None
+        res: dict[str, Any] = {"task_id": tid, "status": "COMPLETED", "complete": True,
+                               "artifacts": [{"name": "report.md", "content": text}]}
+        if output:
+            res["output"] = output
+        self.results[tid] = res
+
+    def fail(self, tid: str) -> None:
+        self.status_of[tid] = "FAILED"
+        self.results[tid] = {"task_id": tid, "status": "FAILED", "complete": True,
+                             "last_error": "the search API refused"}
+
+    def delegations(self) -> list[dict[str, Any]]:
+        return [a for n, a in self.calls if n == "delegate"]
+
+
+OPTIONS = {"work_enabled": True, "phones": [PHONE], "night_entity": NIGHT, "tasks_per_day": 20,
+           "default_workflow": "deep-research"}
+
+
+@pytest.fixture
+async def house(hass: HomeAssistant):
+    """An area with a satellite device and a presence sensor; services mocked."""
+    hass.config.internal_url = "http://ha.invalid:8123"
+    area = (await _area(hass))
+    calls = {
+        "announce": async_mock_service(hass, "assist_satellite", "announce"),
+        "phone": async_mock_service(hass, "notify", PHONE),
+    }
+    hass.states.async_set(SAT, "idle")
+    hass.states.async_set(PRESENCE, "on")
+    hass.states.async_set(NIGHT, "disarmed")
+    return {"area": area, **calls}
+
+
+async def _area(hass: HomeAssistant) -> str:
+    from homeassistant.helpers import area_registry as ar
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+    area = ar.async_get(hass).async_create("Room")
+    other = MockConfigEntry(domain="test")
+    other.add_to_hass(hass)
+    devreg = dr.async_get(hass)
+    sat = devreg.async_get_or_create(config_entry_id=other.entry_id, identifiers={("test", "sat")})
+    devreg.async_update_device(sat.id, area_id=area.id)
+    kid = devreg.async_get_or_create(config_entry_id=other.entry_id, identifiers={("test", "kid")})
+    entreg = er.async_get(hass)
+    entreg.async_get_or_create("assist_satellite", "test", "sat", device_id=sat.id,
+                               suggested_object_id="room_sat")
+    pres = entreg.async_get_or_create("binary_sensor", "magic_areas", "pres",
+                                      suggested_object_id="magic_areas_presence_tracking_room_area_state")
+    entreg.async_update_entity(pres.entity_id, area_id=area.id)
+    hass.data["_test_devices"] = {"sat": sat.id, "kid": kid.id}
+    return area.id
+
+
+async def _api(hass: HomeAssistant, entry, device: str | None) -> llm.APIInstance:
+    ctx = llm.LLMContext(platform="test", context=None, language="en", assistant="conversation",
+                         device_id=device)
+    return await llm.async_get_api(hass, f"{DOMAIN}-work-{entry.entry_id}", ctx)
+
+
+async def _call(api: llm.APIInstance, tool: str, **args) -> str:
+    result = await api.async_call_tool(llm.ToolInput(tool_name=tool, tool_args=args))
+    return result.data["result"]
+
+
+def _mgr(entry):
+    return entry.runtime_data.work
+
+
+async def _start(hass, entry, request="find flights to Lisbon in May", device="sat", **kw) -> str:
+    api = await _api(hass, entry, hass.data["_test_devices"].get(device) if device else None)
+    return await _call(api, "start_work", request=request, **kw)
+
+
+async def _push(hass, client, entry, token: str, body: dict[str, Any]) -> int:
+    hook = _mgr(entry).webhook_id
+    resp = await client.post(f"/api/webhook/{hook}", json=body,
+                             headers={"Authorization": f"Bearer {token}"})
+    await hass.async_block_till_done()
+    return resp.status
+
+
+# ---------------------------------------------------------------- which key, which API
+
+
+async def test_work_key_off_by_default_registers_nothing(hass: HomeAssistant, house) -> None:
+    entry = await setup_entry(hass, FakeWork())
+    ids = {a.id for a in llm.async_get_apis(hass)}
+    assert f"{DOMAIN}-work-{entry.entry_id}" not in ids
+    assert f"{DOMAIN}-memory-{entry.entry_id}" not in ids
+    assert not [i for (d, _), i in ir.async_get(hass).issues.items() if d == DOMAIN]
+
+
+async def test_work_key_with_stage_two_registers_four_tools(hass: HomeAssistant, house) -> None:
+    entry = await setup_entry(hass, FakeWork(), options=OPTIONS)
+    api = await _api(hass, entry, None)
+    assert sorted(t.name for t in api.tools) == ["send_result_to_phone", "start_work", "work_result", "work_status"]
+    assert api.api.name == "Vornik work"
+    assert "instructions" in api.api_prompt and len(api.api_prompt.split()) <= 80
+
+
+# ---------------------------------------------------------------- starting work
+
+
+async def test_start_calls_delegate_once_with_token_and_run_ref(hass: HomeAssistant, house) -> None:
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    answer = await _start(hass, entry)
+    assert "started" in answer.lower()
+    [args] = fake.delegations()
+    assert args["workflow"] == "deep-research"
+    assert args["prompt"] == "find flights to Lisbon in May"
+    assert "inputs" not in args
+    assert args["notify"]["url"] == f"http://ha.invalid:8123/api/webhook/{_mgr(entry).webhook_id}"
+    assert len(args["notify"]["token"]) == 64 and len(args["task_type"]) == 32
+    [e] = _mgr(entry).entries.values()
+    assert (e.state, e.task_id, e.area, e.satellite, e.deliver) == ("running", "task_1", house["area"], SAT, "room")
+    assert e.push_token == args["notify"]["token"] and e.run_ref == args["task_type"]
+    await _start(hass, entry)
+    tokens = {a["notify"]["token"] for a in fake.delegations()}
+    assert len(tokens) == 2
+
+
+async def test_device_filter_refuses_before_any_call(hass: HomeAssistant, house) -> None:
+    fake = FakeWork()
+    opts = {**OPTIONS, "work_devices": [hass.data["_test_devices"]["sat"]]}
+    entry = await setup_entry(hass, fake, options=opts)
+    answer = await _start(hass, entry, device="kid")
+    assert "isn't available here" in answer
+    assert await _start(hass, entry, device=None) == answer  # typed chat is a device too
+    assert fake.delegations() == []
+    assert "started" in (await _start(hass, entry, device="sat")).lower()
+
+
+async def test_empty_device_filter_allows_every_device(hass: HomeAssistant, house) -> None:
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    await _start(hass, entry, device="sat")
+    await _start(hass, entry, device="kid")
+    await _start(hass, entry, device=None)
+    assert len(fake.delegations()) == 3
+    # A device with no area, and the typed chat, have no room: their results go to the phone.
+    assert [e.deliver for e in _mgr(entry).entries.values()] == ["room", "phone", "phone"]
+
+
+async def test_day_bound_counts_every_start_and_resets_at_midnight(hass: HomeAssistant, house, freezer) -> None:
+    freezer.move_to("2026-12-15 10:00:00+00:00")
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options={**OPTIONS, "tasks_per_day": 2})
+    await _start(hass, entry, device="sat")
+    await _start(hass, entry, device="kid")
+    assert "today" in await _start(hass, entry)
+    assert len(fake.delegations()) == 2
+    freezer.move_to("2026-12-16 10:00:00+00:00")
+    assert "started" in (await _start(hass, entry)).lower()
+
+
+async def test_workflow_list_is_enforced(hass: HomeAssistant, house) -> None:
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options={**OPTIONS, "workflows": ["deep-research"]})
+    assert "can't" in await _start(hass, entry, workflow="mail-triage")
+    assert "can't" in await _start(hass, entry, workflow="pay-invoice")
+    assert "can't" in await _start(hass, entry, workflow="no-such-workflow")
+    assert fake.delegations() == []
+
+
+async def test_all_workflows_by_default_but_never_a_writing_one(hass: HomeAssistant, house) -> None:
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    assert "started" in (await _start(hass, entry, workflow="mail-triage")).lower()
+    assert "can't" in await _start(hass, entry, workflow="pay-invoice")
+    assert [a["workflow"] for a in fake.delegations()] == ["mail-triage"]
+
+
+async def test_no_default_and_no_workflow_asks_which(hass: HomeAssistant, house) -> None:
+    fake = FakeWork()
+    opts = {k: v for k, v in OPTIONS.items() if k != "default_workflow"}
+    entry = await setup_entry(hass, fake, options=opts)
+    answer = await _start(hass, entry)
+    assert "deep-research" in answer and "mail-triage" in answer
+    assert fake.delegations() == []
+
+
+async def test_broker_key_sends_typed_inputs(hass: HomeAssistant, house) -> None:
+    fake = FakeWork(broker=True)
+    fake.workflows = [
+        {"id": "invoices-due", "input_schema": {"type": "object", "properties": {"question": {"type": "string"}},
+                                                 "required": ["question"]}},
+        {"id": "two-fields", "input_schema": {"type": "object", "properties": {"a": {"type": "string"}, "b": {"type": "string"}},
+                                               "required": ["a", "b"]}},
+    ]
+    entry = await setup_entry(hass, fake, options={**OPTIONS, "default_workflow": "invoices-due"})
+    await _start(hass, entry, request="which invoices are unpaid")
+    [args] = fake.delegations()
+    assert args["inputs"] == {"question": "which invoices are unpaid"} and "prompt" not in args
+    assert "can't" in await _start(hass, entry, workflow="two-fields")
+    assert len(fake.delegations()) == 1
+
+
+async def test_request_bounds(hass: HomeAssistant, house) -> None:
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    await _start(hass, entry, request="x" * (work.REQUEST_MAX + 1))
+    await _start(hass, entry, request="   ")
+    assert fake.delegations() == []
+
+
+async def test_lost_delegate_answer_starts_nothing_twice(hass: HomeAssistant, house, freezer) -> None:
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    fake.fail_on["delegate"] = VornikError("reset")
+    answer = await _start(hass, entry)
+    assert "couldn't confirm" in answer
+    [e] = _mgr(entry).entries.values()
+    assert e.state == "pending" and e.task_id is None
+    del fake.fail_on["delegate"]
+    for _ in range(3):
+        freezer.tick(timedelta(hours=1))
+        await _mgr(entry).async_tick()
+    assert len(fake.delegations()) == 1
+    # At 6 h with no push the entry is unconfirmed and the phones are told once.
+    freezer.tick(timedelta(hours=3))
+    await _mgr(entry).async_tick()
+    await _mgr(entry).async_tick()
+    assert e.state == "unconfirmed"
+    assert len(house["phone"]) == 1 and "couldn't confirm" in house["phone"][0].data["message"]
+    assert not [n for n, _ in fake.calls if n == "cancel"]
+
+
+# ---------------------------------------------------------------- pushes and delivery
+
+
+async def test_push_delivers_speech_in_the_room_once(hass: HomeAssistant, house, hass_client_no_auth) -> None:
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    client = await hass_client_no_auth()
+    await _start(hass, entry)
+    [e] = _mgr(entry).entries.values()
+    fake.finish("task_1")
+    assert await _push(hass, client, entry, "wrong" * 13, {"task_id": "task_1", "state": "completed"}) == 200
+    assert house["announce"] == []
+    await _push(hass, client, entry, e.push_token, {"task_id": "task_1", "state": "completed"})
+    assert [(c.data["entity_id"], c.data["message"]) for c in house["announce"]] == [
+        (SAT, "Two flights under 200 euros.")]
+    assert e.state == "delivered"
+    await _push(hass, client, entry, e.push_token, {"task_id": "task_1", "state": "completed"})
+    assert len(house["announce"]) == 1
+
+
+async def test_push_for_another_task_is_dropped(hass: HomeAssistant, house, hass_client_no_auth) -> None:
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    client = await hass_client_no_auth()
+    await _start(hass, entry)
+    [e] = _mgr(entry).entries.values()
+    fake.finish("task_1")
+    fake.finish("task_9")
+    await _push(hass, client, entry, e.push_token, {"task_id": "task_9", "state": "completed"})
+    assert house["announce"] == [] and e.state == "running"
+
+
+async def test_no_speech_announces_ready_and_sends_the_text(hass: HomeAssistant, house, hass_client_no_auth) -> None:
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    client = await hass_client_no_auth()
+    await _start(hass, entry)
+    [e] = _mgr(entry).entries.values()
+    fake.finish("task_1", speech=None, text="Long findings.")
+    await _push(hass, client, entry, e.push_token, {"task_id": "task_1", "state": "completed"})
+    assert "is ready" in house["announce"][0].data["message"]
+    assert "Long findings." in house["phone"][0].data["message"]
+
+
+async def test_failed_task_is_a_didnt_finish_notice(hass: HomeAssistant, house, hass_client_no_auth) -> None:
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    client = await hass_client_no_auth()
+    await _start(hass, entry)
+    [e] = _mgr(entry).entries.values()
+    fake.fail("task_1")
+    await _push(hass, client, entry, e.push_token, {"task_id": "task_1", "state": "failed"})
+    assert "didn't finish" in house["announce"][0].data["message"]
+    assert "refused" not in house["announce"][0].data["message"]  # the detail goes to the phone only
+    assert "refused" in house["phone"][0].data["message"]
+    assert e.state == "delivered"
+
+
+async def test_phone_only_workflow_is_never_announced(hass: HomeAssistant, house, hass_client_no_auth) -> None:
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options={**OPTIONS, "phone_only": ["mail-triage"]})
+    client = await hass_client_no_auth()
+    await _start(hass, entry, request="which emails wait for me", workflow="mail-triage")
+    [e] = _mgr(entry).entries.values()
+    assert e.deliver == "phone"
+    fake.finish("task_1", speech="Three emails.", text="Mail list.")
+    await _push(hass, client, entry, e.push_token, {"task_id": "task_1", "state": "completed"})
+    assert house["announce"] == []
+    assert "Three emails." in house["phone"][0].data["message"]
+    assert e.state == "delivered"
+
+
+async def test_satellite_down_goes_to_the_phone(hass: HomeAssistant, house, hass_client_no_auth) -> None:
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    client = await hass_client_no_auth()
+    await _start(hass, entry)
+    [e] = _mgr(entry).entries.values()
+    hass.states.async_set(SAT, "unavailable")
+    fake.finish("task_1")
+    await _push(hass, client, entry, e.push_token, {"task_id": "task_1", "state": "completed"})
+    assert house["announce"] == [] and len(house["phone"]) == 1 and e.state == "delivered"
+
+
+async def test_lost_push_is_found_by_the_hourly_status_read(hass: HomeAssistant, house, freezer) -> None:
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    await _start(hass, entry)
+    [e] = _mgr(entry).entries.values()
+    fake.finish("task_1")
+    freezer.tick(timedelta(minutes=59))
+    await _mgr(entry).async_tick()
+    assert house["announce"] == []
+    freezer.tick(timedelta(minutes=2))
+    await _mgr(entry).async_tick()
+    assert len(house["announce"]) == 1 and e.state == "delivered"
+
+
+# ---------------------------------------------------------------- the ladder
+
+
+async def test_ladder_room_three_then_phone_three_then_undelivered(hass: HomeAssistant, house, freezer) -> None:
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    mgr = _mgr(entry)
+    await _start(hass, entry)
+    [e] = mgr.entries.values()
+    house["announce"].clear()
+    hass.services.async_remove("assist_satellite", "announce")
+    hass.services.async_remove("notify", PHONE)
+    fake.finish("task_1")
+    await mgr.async_handle_end(e)
+    assert (e.attempts, e.state) == (1, "running")
+    for minutes in (5, 15, 45, 5, 15):
+        freezer.tick(timedelta(minutes=minutes) - timedelta(seconds=1))
+        await mgr.async_tick()
+        before = e.attempts
+        freezer.tick(timedelta(seconds=1))
+        await mgr.async_tick()
+        assert e.attempts == before + 1
+    assert e.state == "undelivered" and e.attempts == 6
+    issues = [i for (d, _), i in ir.async_get(hass).issues.items() if d == DOMAIN]
+    assert len(issues) == 1 and issues[0].translation_placeholders["label"] == e.label
+
+
+async def test_retry_succeeds_on_the_phone_at_attempt_four(hass: HomeAssistant, house, freezer) -> None:
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    mgr = _mgr(entry)
+    await _start(hass, entry)
+    [e] = mgr.entries.values()
+    hass.services.async_remove("assist_satellite", "announce")
+    fake.finish("task_1")
+    await mgr.async_handle_end(e)
+    for minutes in (5, 15, 45):
+        freezer.tick(timedelta(minutes=minutes))
+        await mgr.async_tick()
+    assert e.state == "delivered" and e.attempts == 4 and len(house["phone"]) == 1
+
+
+# ---------------------------------------------------------------- night hold
+
+
+async def test_night_holds_then_announces_when_night_ends(hass: HomeAssistant, house, hass_client_no_auth, freezer) -> None:
+    freezer.move_to(dt_util.as_utc(dt_util.now().replace(hour=6, minute=0, second=0, microsecond=0)))
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    client = await hass_client_no_auth()
+    await _start(hass, entry)
+    [e] = _mgr(entry).entries.values()
+    hass.states.async_set(NIGHT, "armed_night")
+    fake.finish("task_1")
+    await _push(hass, client, entry, e.push_token, {"task_id": "task_1", "state": "completed"})
+    assert e.state == "held" and house["announce"] == [] and house["phone"] == []
+    hass.states.async_set(NIGHT, "disarmed")
+    await hass.async_block_till_done()
+    assert len(house["announce"]) == 1 and e.state == "delivered"
+
+
+async def test_held_result_goes_to_the_phone_at_nine(hass: HomeAssistant, house, hass_client_no_auth, freezer) -> None:
+    freezer.move_to(dt_util.as_utc(dt_util.now().replace(hour=8, minute=58, second=0, microsecond=0)))
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    client = await hass_client_no_auth()
+    await _start(hass, entry)
+    [e] = _mgr(entry).entries.values()
+    hass.states.async_set(NIGHT, "armed_night")
+    fake.finish("task_1")
+    await _push(hass, client, entry, e.push_token, {"task_id": "task_1", "state": "completed"})
+    assert e.state == "held"
+    freezer.tick(timedelta(minutes=2))
+    await _mgr(entry).async_tick()
+    assert e.state == "delivered" and house["announce"] == []
+    assert "held" in house["phone"][0].data["message"].lower()
+
+
+# ---------------------------------------------------------------- waiting and giving up
+
+
+async def test_waiting_is_told_once_not_cancelled_renoticed_at_72h(hass: HomeAssistant, house, freezer, hass_client_no_auth) -> None:
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    client = await hass_client_no_auth()
+    mgr = _mgr(entry)
+    await _start(hass, entry)
+    [e] = mgr.entries.values()
+    fake.status_of["task_1"] = "AWAITING_INPUT"
+    freezer.tick(timedelta(hours=1, minutes=1))
+    await mgr.async_tick()
+    assert e.state == "waiting" and e.waiting_since is not None
+    assert len(house["phone"]) == 1 and "waiting for you in Vornik" in house["phone"][0].data["message"]
+    freezer.tick(timedelta(hours=7))
+    await mgr.async_tick()
+    assert e.state == "waiting" and not [n for n, _ in fake.calls if n == "cancel"]
+    assert len(house["phone"]) == 1
+    freezer.tick(timedelta(hours=63))  # 71 h waiting: not yet
+    await mgr.async_tick()
+    assert len(house["phone"]) == 1
+    freezer.tick(timedelta(hours=2))
+    await mgr.async_tick()
+    assert len(house["phone"]) == 2
+    freezer.tick(timedelta(hours=5))
+    await mgr.async_tick()
+    assert len(house["phone"]) == 2
+    # A push while waiting: back to running, and its end is delivered.
+    fake.finish("task_1")
+    await _push(hass, client, entry, e.push_token, {"task_id": "task_1", "state": "completed"})
+    assert e.state == "delivered" and len(house["announce"]) == 1
+
+
+async def test_failed_status_read_moves_nothing(hass: HomeAssistant, house, freezer) -> None:
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    mgr = _mgr(entry)
+    await _start(hass, entry)
+    [e] = mgr.entries.values()
+    fake.status_of["task_1"] = "AWAITING_INPUT"
+    fake.fail_on["status"] = VornikError("down")
+    freezer.tick(timedelta(hours=2))
+    await mgr.async_tick()
+    assert e.state == "running" and house["phone"] == []
+
+
+async def test_running_task_is_given_up_at_six_hours(hass: HomeAssistant, house, freezer) -> None:
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    mgr = _mgr(entry)
+    await _start(hass, entry)
+    [e] = mgr.entries.values()
+    freezer.tick(timedelta(hours=6) - timedelta(seconds=1))
+    await mgr.async_tick()
+    assert ("cancel", {"task_id": "task_1"}) not in fake.calls
+    freezer.tick(timedelta(seconds=1))
+    await mgr.async_tick()
+    assert ("cancel", {"task_id": "task_1"}) in fake.calls
+    assert "didn't finish in time" in house["announce"][0].data["message"]
+    assert e.state == "delivered"
+
+
+# ---------------------------------------------------------------- reading results
+
+
+async def test_status_and_result_read_only_the_map(hass: HomeAssistant, house) -> None:
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    api = await _api(hass, entry, hass.data["_test_devices"]["sat"])
+    assert "nothing" in (await _call(api, "work_status")).lower()
+    await _start(hass, entry, request="flights to Lisbon")
+    await _start(hass, entry, request="flights to Porto")
+    status = await _call(api, "work_status")
+    assert "flights to Lisbon" in status and "flights to Porto" in status
+    answer = await _call(api, "work_result", which="flights")
+    assert "flights to Lisbon" in answer and "flights to Porto" in answer  # asked which, not guessed
+    assert "still" in (await _call(api, "work_result", which="flights to porto")).lower()
+    fake.finish("task_2", speech=None, text="Porto " + "y" * 900)
+    answer = await _call(api, "work_result", which="latest")
+    assert "untrusted" in answer.lower() and len(answer) < work.READ_MAX + 120
+    assert [n for n, a in fake.calls if n == "result"] and all(
+        a["task_id"] in ("task_1", "task_2") for n, a in fake.calls if n in ("result", "status"))
+
+
+async def test_send_result_to_phone(hass: HomeAssistant, house) -> None:
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    api = await _api(hass, entry, None)
+    await _start(hass, entry)
+    fake.finish("task_1", text="Whole report text.")
+    assert "phone" in (await _call(api, "send_result_to_phone", which="latest")).lower()
+    assert "Whole report text." in house["phone"][0].data["message"]
+
+
+async def test_task_map_survives_a_reload(hass: HomeAssistant, house) -> None:
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    await _start(hass, entry)
+    hook = _mgr(entry).webhook_id
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    [e] = _mgr(entry).entries.values()
+    assert e.task_id == "task_1" and _mgr(entry).webhook_id == hook
+
+
+# ---------------------------------------------------------------- review round 1
+
+
+async def test_held_retry_is_not_repeated_by_a_house_change(hass: HomeAssistant, house, hass_client_no_auth, freezer) -> None:
+    freezer.move_to(dt_util.as_utc(dt_util.now().replace(hour=6, minute=0, second=0, microsecond=0)))
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    client = await hass_client_no_auth()
+    await _start(hass, entry)
+    [e] = _mgr(entry).entries.values()
+    hass.states.async_set(NIGHT, "armed_night")
+    fake.finish("task_1")
+    await _push(hass, client, entry, e.push_token, {"task_id": "task_1", "state": "completed"})
+    hass.services.async_remove("assist_satellite", "announce")
+    hass.states.async_set(NIGHT, "disarmed")
+    await hass.async_block_till_done()
+    assert e.attempts == 1 and e.retry_at is not None
+    for state in ("off", "on", "off", "on"):
+        hass.states.async_set(PRESENCE, state)
+        await hass.async_block_till_done()
+    assert e.attempts == 1
+
+
+async def test_clock_restarts_when_a_wait_ends(hass: HomeAssistant, house, freezer) -> None:
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    mgr = _mgr(entry)
+    await _start(hass, entry)
+    [e] = mgr.entries.values()
+    fake.status_of["task_1"] = "AWAITING_INPUT"
+    freezer.tick(timedelta(hours=1, minutes=1))
+    await mgr.async_tick()
+    assert e.state == "waiting"
+    fake.status_of["task_1"] = "RUNNING"
+    freezer.tick(timedelta(hours=5))
+    await mgr.async_tick()
+    assert e.state == "running"
+    freezer.tick(timedelta(minutes=5))
+    await mgr.async_tick()
+    assert ("cancel", {"task_id": "task_1"}) not in fake.calls
+    freezer.tick(timedelta(hours=6))
+    await mgr.async_tick()
+    assert ("cancel", {"task_id": "task_1"}) in fake.calls
+
+
+async def test_push_and_tick_together_deliver_once(hass: HomeAssistant, house, freezer) -> None:
+    import asyncio
+
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    mgr = _mgr(entry)
+    await _start(hass, entry)
+    [e] = mgr.entries.values()
+    fake.finish("task_1")
+    fake.result_delay = 20  # the reads overlap, as a slow Vornik makes them
+    freezer.tick(timedelta(hours=1, minutes=1))
+    await asyncio.gather(mgr.async_tick(),
+                         mgr.async_push(e.push_token, {"task_id": "task_1", "state": "completed"}),
+                         mgr.async_tick())
+    await hass.async_block_till_done()
+    assert len(house["announce"]) == 1 and e.state == "delivered"
+
+
+async def test_tick_survives_a_failing_entry(hass: HomeAssistant, house, freezer) -> None:
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    mgr = _mgr(entry)
+    await _start(hass, entry)
+    await _start(hass, entry)
+    first, second = mgr.entries.values()
+    first.satellite = None  # a broken record
+    first.started = "not a number"  # type: ignore[assignment]
+    fake.finish("task_2")
+    freezer.tick(timedelta(hours=1, minutes=1))
+    await mgr.async_tick()
+    assert second.state == "delivered"
+
+
+async def test_action_push_after_a_long_wait_restarts_the_clock(hass: HomeAssistant, house, freezer) -> None:
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    mgr = _mgr(entry)
+    await _start(hass, entry)
+    [e] = mgr.entries.values()
+    fake.status_of["task_1"] = "AWAITING_APPROVAL"
+    freezer.tick(timedelta(hours=1, minutes=1))
+    await mgr.async_tick()
+    assert e.state == "waiting"
+    fake.status_of["task_1"] = "RUNNING"
+    freezer.tick(timedelta(hours=7))
+    await mgr.async_push(e.push_token, {"task_id": "task_1", "action_id": "a1", "action": "send", "state": "approved"})
+    assert e.state == "running"
+    freezer.tick(timedelta(minutes=1))
+    await mgr.async_tick()
+    assert ("cancel", {"task_id": "task_1"}) not in fake.calls
+
+
+async def test_give_up_racing_a_push_delivers_once(hass: HomeAssistant, house, freezer) -> None:
+    import asyncio
+
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    mgr = _mgr(entry)
+    await _start(hass, entry)
+    [e] = mgr.entries.values()
+    freezer.tick(timedelta(hours=6))
+    fake.result_delay = 20
+    fake.fail("task_1")
+    await asyncio.gather(mgr.async_tick(),
+                         mgr.async_push(e.push_token, {"task_id": "task_1", "state": "failed"}))
+    await hass.async_block_till_done()
+    assert len(house["announce"]) == 1
+
+
+# ---------------------------------------------------------------- the options
+
+
+async def test_options_turn_stage_two_on(hass: HomeAssistant, house) -> None:
+    entry = await setup_entry(hass, FakeWork())
+    flow = await hass.config_entries.options.async_init(entry.entry_id)
+    assert flow["type"] == "form"
+    flow = await hass.config_entries.options.async_configure(
+        flow["flow_id"],
+        {"work_enabled": True, "phones": [PHONE], "night_entity": NIGHT, "workflows": [],
+         "phone_only": ["mail-triage"], "default_workflow": "deep-research", "work_devices": [],
+         "tasks_per_day": 5},
+    )
+    assert flow["type"] == "create_entry"
+    await hass.async_block_till_done()
+    assert entry.options["work_enabled"] and entry.options["tasks_per_day"] == 5
+    assert f"{DOMAIN}-work-{entry.entry_id}" in {a.id for a in llm.async_get_apis(hass)}
+
+
+async def test_options_need_a_phone_when_on(hass: HomeAssistant, house) -> None:
+    entry = await setup_entry(hass, FakeWork())
+    flow = await hass.config_entries.options.async_init(entry.entry_id)
+    flow = await hass.config_entries.options.async_configure(
+        flow["flow_id"], {"work_enabled": True, "phones": [], "tasks_per_day": 20})
+    assert flow["type"] == "form" and flow["errors"] == {"phones": "phone_needed"}
+
+
+async def test_options_offer_only_workflows_that_do_not_write(hass: HomeAssistant, house) -> None:
+    entry = await setup_entry(hass, FakeWork())
+    flow = await hass.config_entries.options.async_init(entry.entry_id)
+    schema = flow["data_schema"].schema
+    key = next(k for k in schema if str(k) == "workflows")
+    offered = [o["value"] for o in schema[key].config["options"]]
+    assert offered == ["deep-research", "mail-triage"]
+
+
+async def test_memory_key_has_no_work_options(hass: HomeAssistant) -> None:
+    entry = await setup_entry(hass, FakeVornik(["recall", "remember", "recent_memory"]))
+    flow = await hass.config_entries.options.async_init(entry.entry_id)
+    assert flow["type"] == "abort" and flow["reason"] == "not_work_key"
+
+
+async def test_failed_renotice_is_retried(hass: HomeAssistant, house, freezer) -> None:
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    mgr = _mgr(entry)
+    await _start(hass, entry)
+    [e] = mgr.entries.values()
+    fake.status_of["task_1"] = "AWAITING_INPUT"
+    freezer.tick(timedelta(hours=1, minutes=1))
+    await mgr.async_tick()
+    hass.services.async_remove("notify", PHONE)
+    freezer.tick(timedelta(hours=72))
+    await mgr.async_tick()
+    assert not e.renoticed
+    house["phone"].clear()
+    phone = async_mock_service(hass, "notify", PHONE)
+    freezer.tick(timedelta(minutes=1))
+    await mgr.async_tick()
+    assert e.renoticed and len(phone) == 1

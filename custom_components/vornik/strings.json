@@ -47,6 +47,34 @@
     "not_memory_key": {
       "title": "Vornik entry {title} is not a memory key",
       "description": "The key in this entry is not offered both recall and remember, or it does not belong to the {project} project, so Lara has no Vornik memory. Remove the entry and set it up again with a memory key on {project}."
+    },
+    "undelivered": {
+      "title": "Vornik result not delivered: {label}",
+      "description": "The result of \"{label}\" could not be announced or sent to a phone after every attempt. Ask Lara for it, or read it in Vornik."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Vornik work",
+        "description": "Let Lara hand work to Vornik on this key's project and tell you the result.",
+        "data": {
+          "work_enabled": "Lara may start work",
+          "phones": "Phones for results and notices",
+          "night_entity": "Night mode (alarm panel; armed night holds results)",
+          "work_devices": "Satellites that may start work (none: all)",
+          "workflows": "Workflows Lara may start (none: all)",
+          "phone_only": "Workflows whose results are never spoken",
+          "default_workflow": "Default workflow",
+          "tasks_per_day": "Most tasks started a day"
+        }
+      }
+    },
+    "error": {
+      "phone_needed": "Choose at least one phone: results that cannot be spoken go there."
+    },
+    "abort": {
+      "not_work_key": "This entry holds a memory key. Work needs a second entry with a work key."
     }
   }
 }
