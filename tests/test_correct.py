@@ -392,3 +392,11 @@ async def test_replacement_outcome_is_logged(hass: HomeAssistant, clock, caplog,
     logged = [r.getMessage() for r in caplog.records if r.name.startswith("custom_components.vornik")]
     want = "replacement noted" if admit else "replacement not noted"
     assert any(m == f"correct: chunk h7 {want}" for m in logged), logged
+
+
+def test_correct_description_explains_merging() -> None:
+    from custom_components.vornik.memory_api import CorrectTool
+
+    text = CorrectTool.description.lower()
+    assert "merge" in text and "one call per note" in text
+    assert "first" in text and "right" in text

@@ -136,7 +136,7 @@ async def test_recall_query_bound(hass: HomeAssistant, query: str, sent: bool) -
     answer = await _call(api, "recall", query=query)
     recalls = [c for c in fake.calls if c[0] == "recall"]
     if sent:
-        assert recalls[-1][1] == {"query": query, "limit": 3}
+        assert recalls[-1][1] == {"query": query, "limit": 5}
     else:
         assert answer == memory.MSG_BAD_QUERY
         assert not recalls
@@ -156,6 +156,26 @@ async def test_recall_three_hits_at_600_all_returned(hass: HomeAssistant) -> Non
     assert len(answer) == 600
     assert answer.count("\n") == 2
     assert answer.endswith("c" * 187)
+
+
+async def test_recall_five_short_hits_all_returned_sixth_dropped(hass: HomeAssistant) -> None:
+    # 0.2.2: five facts about one subject must reach the model together.
+    fake = FakeVornik(MEMORY_TOOLS)
+    fake.recall_hits = [_hit(f"fact {n}", 2) for n in "abcdef"]
+    api = await _api(hass, await setup_entry(hass, fake))
+    answer = await _call(api, "recall", query="x")
+    assert answer.count("\n") == 4
+    assert "fact e" in answer and "fact f" not in answer
+
+
+async def test_recall_five_hits_at_600_all_returned(hass: HomeAssistant) -> None:
+    # 5 lines of 12 + 107 or 108 characters, + 4 newlines = 600 exactly.
+    fake = FakeVornik(MEMORY_TOOLS)
+    fake.recall_hits = [_hit(c * (108 if c == "a" else 107), 2) for c in "abcde"]
+    api = await _api(hass, await setup_entry(hass, fake))
+    answer = await _call(api, "recall", query="x")
+    assert len(answer) == 600
+    assert answer.endswith("e" * 107)
 
 
 async def test_recall_one_over_600_drops_the_third_whole(hass: HomeAssistant) -> None:
@@ -192,6 +212,9 @@ async def test_api_prompt_only_with_api(hass: HomeAssistant) -> None:
     api = await _api(hass, entry)
     assert "remember" in api.api_prompt and "recall" in api.api_prompt
     assert len(api.api_prompt.split()) <= 60
+    # 0.2.2: a fact recall did not return is not found, never "you didn't say it".
+    assert "say you have no note" in api.api_prompt and "weren't told" in api.api_prompt
+    assert "merge" in api.api_prompt
 
 
 async def test_recall_long_single_hit_is_cut_to_600(hass: HomeAssistant) -> None:

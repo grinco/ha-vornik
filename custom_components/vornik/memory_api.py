@@ -22,10 +22,11 @@ _LOGGER = logging.getLogger(__name__)
 API_NAME = "Vornik memory"
 # Kept short: it is in every prompt while the API is selected (design §4.2, §4.3).
 API_PROMPT = (
-    "You have a household memory. Use recall for the household's past, facts or "
-    "arrangements, not devices, weather or general knowledge. Use remember only when "
-    "asked, in one sentence; pass date if it is about a day. Say when a note was made, "
-    "and that notes are unverified. If told a note is wrong or to forget it, use correct."
+    "Use recall for the household's past, facts or arrangements, not devices or "
+    "general knowledge. Use remember only when asked: one sentence, dated if about a "
+    "day. Give each note's age; it's unverified. If a note is wrong, or to forget or "
+    "merge notes, use correct. If recall lacks a fact, say you have no note, not that "
+    "you weren't told."
 )
 
 
@@ -114,7 +115,10 @@ class RememberTool(_MemoryTool):
 
 class CorrectTool(_MemoryTool):
     name = "correct"
-    description = "Forget, or replace, a note that just came up."
+    description = (
+        "Forget, or replace, a note that just came up. To merge notes, one call per note: "
+        "the first with right set to the combined text, the others without right."
+    )
     parameters = probatio.Schema(
         {
             probatio.Required("which", description="the wrong note, in the speaker's words"): str,

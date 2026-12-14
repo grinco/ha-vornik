@@ -12,7 +12,7 @@ from typing import Any
 
 TIMEOUT = 4.0  # seconds of wall clock for the whole Vornik round trip
 TTL_DAYS = 3650  # Vornik's maximum: a household note outlives the 30-day default
-RECALL_HITS = 3
+RECALL_HITS = 5
 QUERY_MAX = 200
 NOTE_MAX = 500
 TEXT_MAX = 600
@@ -130,7 +130,7 @@ def age_words(when: datetime, now: datetime) -> str:
 def format_hits(
     hits: list[dict[str, Any]], now: datetime, kept: list[dict[str, Any]] | None = None
 ) -> str:
-    """At most 3 hits, each with its age, at most 600 characters in all.
+    """At most 5 hits, each with its age, at most 600 characters in all.
 
     `kept`, when given, receives the hits whose lines were returned.
     """
