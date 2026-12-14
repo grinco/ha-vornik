@@ -8,7 +8,7 @@ This file holds the current state, the rules, and what comes next, in order.
 - **Released and running on the reference install: 0.2.4,** which is stage 1 (memory: recall,
   remember, correct).
 - **Pushed to `main`, not yet tagged: 0.3.0,** which is stage 2 (work). It holds the
-  "Vornik work" API and its options, the webhook, and delivery with the night hold. It has 183
+  "Vornik work" API and its options, the webhook, and delivery with the night hold. It has 184
   tests and 111 mutants. Two rounds of code review are done: round 1 was RED, round 2
   found one MAJOR, and every finding is fixed or answered (`docs/design.md` §6; the household
   design's rev 47 notes).

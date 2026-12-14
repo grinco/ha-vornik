@@ -769,3 +769,18 @@ async def test_failed_renotice_is_retried(hass: HomeAssistant, house, freezer) -
     freezer.tick(timedelta(minutes=1))
     await mgr.async_tick()
     assert e.renoticed and len(phone) == 1
+
+
+async def test_a_delivered_entry_is_never_delivered_again(hass: HomeAssistant, house, hass_client_no_auth) -> None:
+    # Every caller checks the state too; this guards the last line against a future caller.
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    client = await hass_client_no_auth()
+    mgr = _mgr(entry)
+    await _start(hass, entry)
+    [e] = mgr.entries.values()
+    fake.finish("task_1")
+    await _push(hass, client, entry, e.push_token, {"task_id": "task_1", "state": "completed"})
+    assert e.state == "delivered" and len(house["announce"]) == 1
+    await mgr._attempt(e)
+    assert len(house["announce"]) == 1 and e.state == "delivered" and e.attempts == 1
