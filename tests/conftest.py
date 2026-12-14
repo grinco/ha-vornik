@@ -34,6 +34,14 @@ def fake_client():
     _CURRENT.clear()
 
 
+def go_snippet(content: str) -> str:
+    """Vornik's recent_memory snippet: cut at 240 BYTES, then an ellipsis."""
+    raw = content.encode()
+    if len(raw) <= 240:
+        return content
+    return raw[:240].decode(errors="replace") + "…"
+
+
 class FakeVornik:
     """Stands in for VornikClient: records calls, answers like Vornik's MCP."""
 
@@ -46,6 +54,12 @@ class FakeVornik:
         self.list_error: BaseException | None = None
         self.project = "household"
         self.whoami_error: BaseException | None = None
+        # Notes written through remember, oldest first: Vornik's own store.
+        self.notes: list[dict[str, Any]] = []
+        self.admit = True
+        self.fail_on: dict[str, BaseException] = {}
+        self.refuted: set[str] = set()
+        self.flip = True  # False: memory_correct flips nothing (refuted_count 0)
 
     async def list_tools(self) -> list[str]:
         if self.list_error:
@@ -65,10 +79,29 @@ class FakeVornik:
             await asyncio.sleep(self.delay)
         if self.error:
             raise self.error
+        if name in self.fail_on:
+            raise self.fail_on[name]
         if name == "recall":
             return {"hits": self.recall_hits, "returned": len(self.recall_hits)}
         if name == "remember":
-            return {"chunk_id": "c1"}
+            # Vornik returns no chunk id for a note, only the admission (rev 38).
+            if not self.admit:
+                return {"decision": "rejected", "artifact_id": "", "admitted": 0,
+                        "quarantined": 0, "rejected": 1}
+            self.notes.append({"chunk_id": f"n{len(self.notes) + 1}", "content": args["content"]})
+            return {"decision": "admitted", "artifact_id": "a1", "admitted": 1,
+                    "quarantined": 0, "rejected": 0}
+        if name == "recent_memory":
+            live = [n for n in reversed(self.notes) if n["chunk_id"] not in self.refuted]
+            return {"entries": [{"chunk_id": n["chunk_id"], "snippet": go_snippet(n["content"])}
+                                for n in live[: min(int(args.get("limit", 5)), 20)]]}
+        if name == "memory_correct":
+            known = {n["chunk_id"] for n in self.notes} | {h.get("chunk_id") for h in self.recall_hits}
+            flipped = [c for c in args.get("chunk_ids", []) if c in known and c not in self.refuted]
+            if not self.flip:
+                flipped = []
+            self.refuted.update(flipped)
+            return {"refuted_count": len(flipped), "refuted": [{"chunk_id": c} for c in flipped]}
         return {}
 
 

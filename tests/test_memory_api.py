@@ -38,11 +38,11 @@ async def _call(api: llm.APIInstance, tool: str, **args) -> str:
 # ---------------------------------------------------------------- which key registers the API
 
 
-async def test_memory_key_registers_exactly_two_tools(hass: HomeAssistant) -> None:
+async def test_memory_key_registers_exactly_three_tools(hass: HomeAssistant) -> None:
     fake = FakeVornik(MEMORY_TOOLS)
     entry = await setup_entry(hass, fake)
     api = await _api(hass, entry)
-    assert sorted(t.name for t in api.tools) == ["recall", "remember"]
+    assert sorted(t.name for t in api.tools) == ["correct", "recall", "remember"]
     assert api.api.name == "Vornik memory"
 
 

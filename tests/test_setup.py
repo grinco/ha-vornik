@@ -140,9 +140,12 @@ async def test_token_refresh_counts_toward_four_seconds(
     aioclient_mock.post(LAN, side_effect=slow_answer)
     from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
+    from custom_components.vornik import memory
     from custom_components.vornik.memory_api import RecallTool
 
-    tool = RecallTool(VornikClient(async_get_clientsession(hass), LAN, slow_token))
+    tool = RecallTool(
+        VornikClient(async_get_clientsession(hass), LAN, slow_token), memory.Recent(), None
+    )
     ctx = llm.LLMContext(platform="t", context=None, language="en", assistant="c", device_id=None)
     result = await tool.async_call(hass, llm.ToolInput(tool_name="recall", tool_args={"query": "x"}), ctx)
     assert result.data["result"] == memory.MSG_UNREACHABLE

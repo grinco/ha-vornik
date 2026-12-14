@@ -2,12 +2,15 @@
 
 Gives Home Assistant's voice assistant a household memory kept in
 [Vornik](https://github.com/EaseIT-cz/vornik). It registers one LLM API, **Vornik memory**,
-which has two tools:
+which has three tools:
 
 - **recall**: look up something the household said before. It returns the three best notes,
   each with its age ("yesterday", "in March"), 600 characters in all.
 - **remember**: note one short fact (up to 500 characters), optionally with the date it is
   about. Notes are kept for ten years. The integration sets that, not the model.
+- **correct**: forget, or replace, a note that just came up ("no, I said Wednesday", "forget
+  that"). It reaches only a note recalled or noted on the same device in the last 10 minutes,
+  one note per call. The note is refuted in Vornik, not deleted, so it can be restored there.
 
 Select **Vornik memory** in your conversation agent's options (*Control Home Assistant* /
 LLM APIs), next to Assist.
@@ -42,7 +45,8 @@ The entry registers the API only if the key is offered both `recall` and `rememb
   If Vornik does not answer, Lara says she can't reach her memory. Vornik's own error text is
   logged and never shown to the model.
 - Each note is marked unverified, and Lara says so when she notes it.
-- There is no forget tool. Forget notes through Vornik.
+- `correct` reaches only recent notes on the same device; an older one is reached by asking
+  about it first. Typed chat without a device shares one list.
 - A static key is sent as a bearer token. Over plain HTTP, keep Vornik's port reachable only
   from the Home Assistant host.
 
