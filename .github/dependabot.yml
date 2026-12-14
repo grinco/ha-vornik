@@ -1,0 +1,9 @@
+# Actions are pinned to a commit (#1). Dependabot opens one pull request per new pin, against
+# main; CI runs on it, and merging it is a push to main like any other.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: main
+    schedule:
+      interval: weekly

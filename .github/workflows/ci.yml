@@ -8,22 +8,24 @@ on:
     - cron: "23 5 * * 1"
   workflow_dispatch:
 
-# A newer push to the same branch makes an older run redundant.
+# A newer run of the same event on the same branch makes an older one redundant, so
+# cancel-in-progress is safe. github.event_name is in the group key so a scheduled or manual run
+# on the same branch never cancels the push run a release needs (#14).
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 jobs:
   hassfest:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: home-assistant/actions/hassfest@master
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5
+      - uses: home-assistant/actions/hassfest@9e9565e68f5a70d874202871f4c4064d23814235  # master on 2026-11-23
 
   hacs:
     runs-on: ubuntu-latest
     steps:
-      - uses: hacs/action@main
+      - uses: hacs/action@1ebf01c408f29afcb6406bd431bc98fd8cbb15aa  # main on 2026-06-08
         with:
           category: integration
 
@@ -34,8 +36,8 @@ jobs:
       matrix:
         ha: [pinned, latest]
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6
         with:
           python-version: "3.14"
       - name: install Home Assistant test harness (${{ matrix.ha }})
