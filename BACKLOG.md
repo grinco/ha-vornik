@@ -58,12 +58,16 @@ here.
 `pytest-homeassistant-custom-component==0.13.375`, or the CI image):
 
     python3 -m pytest -q
-    python3 scripts/mutate.py              # the full run, about 75 minutes
+    python3 scripts/mutate.py              # every row, in parallel (MUTATE_JOBS, default all CPUs)
     python3 scripts/mutate.py "renotice"   # only the matching rows
 
-`mutate.py` rewrites source files in place while it runs. Do not edit the working tree, and do
-not start a second run, until it has finished. A killed run can leave a mutant behind: check
-that every row's original text is present exactly once before committing.
+Each mutant runs in its own temporary copy of the repository, so the working tree is never
+modified and a killed run leaves nothing behind.
+
+**Releases:** CI runs the tests and the full mutation check on every branch push (a newer push
+cancels an older run on the same branch). The Release workflow does not repeat them: it
+publishes only if CI succeeded on the exact tagged commit. So tag a commit after its CI is
+green.
 
 ## Next, in order
 

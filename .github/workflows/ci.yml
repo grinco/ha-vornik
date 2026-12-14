@@ -1,11 +1,17 @@
 name: CI
 on:
   push:
+    branches: ["**"]  # a release tag points at a commit this workflow already ran on
   pull_request:
   # Weekly against the newest Home Assistant: the integration uses the LLM helper API.
   schedule:
     - cron: "23 5 * * 1"
   workflow_dispatch:
+
+# A newer push to the same branch makes an older run redundant.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   hassfest:

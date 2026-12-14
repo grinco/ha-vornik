@@ -5,6 +5,7 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 jobs:
   release:
@@ -16,17 +17,26 @@ jobs:
           want="${GITHUB_REF_NAME#v}"
           have=$(python3 -c "import json; print(json.load(open('custom_components/vornik/manifest.json'))['version'])")
           [ "$want" = "$have" ] || { echo "::error::tag $GITHUB_REF_NAME but manifest.json says $have"; exit 1; }
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.14"
-      - name: tests pass on the tagged commit
+      - name: CI passed on the tagged commit
+        # The tests and the full mutation check ran in CI on this exact commit; a release
+        # publishes only that proof, it does not repeat it. Waits up to 2 hours for a run in
+        # progress.
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          pip install -q pytest-homeassistant-custom-component==0.13.375
-          # The LLM helper imports the conversation component (hassil, intents); take its
-          # requirements from its manifest.
-          pip install -q $(python3 -c "import json, os, homeassistant as h; print(' '.join(json.load(open(os.path.join(os.path.dirname(h.__file__), 'components', 'conversation', 'manifest.json')))['requirements']))")
-          python3 scripts/mutate.py
-          python3 -m pytest -q
+          for i in $(seq 1 120); do
+            runs=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${GITHUB_SHA}&per_page=20" \
+                   --jq '[.workflow_runs[] | select(.event == "push")]')
+            if [ "$(jq '[.[] | select(.conclusion == "success")] | length' <<<"$runs")" -gt 0 ]; then
+              echo "CI succeeded on ${GITHUB_SHA}"; exit 0
+            fi
+            if [ "$(jq '[.[] | select(.status != "completed")] | length' <<<"$runs")" -eq 0 ]; then
+              echo "::error::no successful CI run on ${GITHUB_SHA}; push the commit to a branch and let CI finish first"
+              exit 1
+            fi
+            sleep 60
+          done
+          echo "::error::CI on ${GITHUB_SHA} did not finish within 2 hours"; exit 1
       - name: publish the release
         env:
           GH_TOKEN: ${{ github.token }}

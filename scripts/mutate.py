@@ -1,11 +1,18 @@
 """Mutation check: each row reintroduces a bug; the test suite must turn red.
 
-Run inside the test image: python3 scripts/mutate.py
+Run inside the test image: python3 scripts/mutate.py [name substrings]
+
+Each mutant runs in its own copy of the repository, several at once (MUTATE_JOBS, default the
+number of CPUs), so the working tree is never modified and a killed run leaves nothing behind.
 """
 
+import concurrent.futures
+import os
 import pathlib
+import shutil
 import subprocess
 import sys
+import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 C = "custom_components/vornik/"
@@ -82,7 +89,7 @@ MUTANTS = [
     ("writing workflow allowed", C + "work_manager.py", "and not w.get(\"proposes\")\n        ]", "\n        ]"),
     ("workflow list ignored", C + "work_manager.py", "if (not listed or wid in listed)", "if (True)"),
     ("broker gets a prompt", C + "work_manager.py", "        if self.broker:\n            inputs", "        if False:\n            inputs"),
-    ("delegate retried", C + "work_manager.py", "            return MSG_UNCONFIRMED", "            return await self.async_start_work(request, workflow, device_id)"),
+    ("delegate retried", C + "work_manager.py", "            return _MaybeStarted(MSG_UNCONFIRMED)", "            return _MaybeStarted(await self._start_work(request, workflow, device_id))"),
     ("push token unchecked", C + "work_manager.py", "if token and hmac.compare_digest(e.push_token, token):", "if True:"),
     ("other task's push accepted", C + "work_manager.py", "if e.task_id and tid and tid != e.task_id:", "if False:"),
     ("push refusal silent", C + "work_manager.py", 'if answer.get("push") not in (None, "registered"):', "if False:"),
@@ -150,35 +157,39 @@ MUTANTS = [
 ]
 
 
-def run() -> bool:
+def run(where: pathlib.Path = ROOT) -> bool:
     r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider"],
-                       cwd=ROOT, capture_output=True, text=True)
+                       cwd=where, capture_output=True, text=True)
     return r.returncode == 0
+
+
+def check(mutant: tuple[str, str, str, str]) -> str:
+    """CAUGHT, SURVIVED or REFUSED for one mutant, tried in a fresh copy of the repository."""
+    name, path, old, new = mutant
+    count = (ROOT / path).read_text().count(old)
+    if count != 1:
+        return f"REFUSED  {name}: pattern found {count} times"
+    with tempfile.TemporaryDirectory(prefix="mutate-") as tmp:
+        copy = pathlib.Path(tmp) / "repo"
+        shutil.copytree(ROOT, copy, ignore=shutil.ignore_patterns(".git", "__pycache__", ".pytest_cache"))
+        f = copy / path
+        f.write_text(f.read_text().replace(old, new))
+        return f"{'SURVIVED' if run(copy) else 'CAUGHT  '}  {name}"
 
 
 def main() -> int:
     if not run():
         print("suite is not green before mutating")
         return 1
-    survived = 0
     only = sys.argv[1:]
-    for name, path, old, new in MUTANTS:
-        if only and not any(o in name for o in only):
-            continue
-        f = ROOT / path
-        src = f.read_text()
-        if src.count(old) != 1:
-            print(f"  REFUSED  {name}: pattern found {src.count(old)} times")
-            survived += 1
-            continue
-        f.write_text(src.replace(old, new))
-        try:
-            green = run()
-        finally:
-            f.write_text(src)
-        print(f"  {'SURVIVED' if green else 'CAUGHT  '}  {name}")
-        survived += green
     ran = [m for m in MUTANTS if not only or any(o in m[0] for o in only)]
+    jobs = int(os.environ.get("MUTATE_JOBS") or os.cpu_count() or 1)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
+        results = list(pool.map(check, ran))
+    survived = 0
+    for line in results:
+        print(f"  {line}")
+        survived += not line.startswith("CAUGHT")
     print(f"\n{len(ran) - survived}/{len(ran)} caught")
     return 1 if survived else 0
 

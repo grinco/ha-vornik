@@ -193,7 +193,7 @@ async def test_start_calls_delegate_once_with_token_and_run_ref(hass: HomeAssist
     fake = FakeWork()
     entry = await setup_entry(hass, fake, options=OPTIONS)
     answer = await _start(hass, entry)
-    assert "started" in answer.lower()
+    assert answer.startswith("Started: ")
     [args] = fake.delegations()
     assert args["workflow"] == "deep-research"
     assert args["prompt"] == "find flights to Lisbon in May"
@@ -216,7 +216,7 @@ async def test_device_filter_refuses_before_any_call(hass: HomeAssistant, house)
     assert "isn't available here" in answer
     assert await _start(hass, entry, device=None) == answer  # typed chat is a device too
     assert fake.delegations() == []
-    assert "started" in (await _start(hass, entry, device="sat")).lower()
+    assert (await _start(hass, entry, device="sat")).startswith("Started: ")
 
 
 async def test_empty_device_filter_allows_every_device(hass: HomeAssistant, house) -> None:
@@ -239,7 +239,7 @@ async def test_day_bound_counts_every_start_and_resets_at_midnight(hass: HomeAss
     assert "today" in await _start(hass, entry)
     assert len(fake.delegations()) == 2
     freezer.move_to("2026-12-16 10:00:00+00:00")
-    assert "started" in (await _start(hass, entry)).lower()
+    assert (await _start(hass, entry)).startswith("Started: ")
 
 
 async def test_workflow_list_is_enforced(hass: HomeAssistant, house) -> None:
@@ -254,7 +254,7 @@ async def test_workflow_list_is_enforced(hass: HomeAssistant, house) -> None:
 async def test_all_workflows_by_default_but_never_a_writing_one(hass: HomeAssistant, house) -> None:
     fake = FakeWork()
     entry = await setup_entry(hass, fake, options=OPTIONS)
-    assert "started" in (await _start(hass, entry, workflow="mail-triage")).lower()
+    assert (await _start(hass, entry, workflow="mail-triage")).startswith("Started: ")
     assert "can't" in await _start(hass, entry, workflow="pay-invoice")
     assert [a["workflow"] for a in fake.delegations()] == ["mail-triage"]
 
