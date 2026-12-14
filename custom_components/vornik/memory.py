@@ -178,7 +178,13 @@ class Recent:
         self._by_device: dict[str | None, list[Entry]] = {}
 
     def add(self, device: str | None, entry: Entry) -> None:
+        """Newest first; the same text is one entry, keeping a chunk id once known."""
         entries = self._by_device.setdefault(device, [])
+        key = entry.text.strip()
+        for old in [e for e in entries if e.text.strip() == key]:
+            entries.remove(old)
+            if entry.chunk_id is None:
+                entry.chunk_id = old.chunk_id
         entries.insert(0, entry)
         del entries[RECENT_MAX:]
 

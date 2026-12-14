@@ -318,3 +318,77 @@ async def test_remember_not_admitted_is_said_and_not_listed(hass: HomeAssistant,
     fake.admit = False
     assert await _call(api, "remember", note="The bins go out on Tuesday") == memory.MSG_NOT_KEPT
     assert await _call(api, "correct", which="bins") == memory.MSG_NOTHING_RECENT
+
+
+# ---------------------------------------------------------------- 0.2.1: smoke-test findings
+
+
+async def test_same_text_written_then_recalled_is_one_entry(hass: HomeAssistant, clock) -> None:
+    fake, entry = await _setup(hass)
+    api = await _api(hass, entry)
+    await _call(api, "remember", note="The canary is teal")
+    fake.recall_hits = [
+        {"chunk_id": "n1", "content": "The canary is teal"},
+        {"chunk_id": "h2", "content": "No canary colour is recorded"},
+    ]
+    await _call(api, "recall", query="canary")
+    # Written and recalled, it is one note: no tie with itself.
+    assert await _call(api, "correct", which="the canary is teal") == memory.MSG_FORGOTTEN
+    assert _corrects(fake) == [{"chunk_ids": ["n1"], "reason": "forget_command"}]
+
+
+async def test_same_text_keeps_the_known_chunk_id(hass: HomeAssistant, clock) -> None:
+    fake, entry = await _setup(hass)
+    fake.recall_hits = [{"chunk_id": "h7", "content": "The cleaner comes on Fridays"}]
+    api = await _api(hass, entry)
+    await _call(api, "recall", query="cleaner")
+    await _call(api, "remember", note="The cleaner comes on Fridays")
+    await _call(api, "remember", note="The bins go out on Tuesday")
+    assert await _call(api, "correct", which="cleaner Fridays") == memory.MSG_FORGOTTEN
+    assert _corrects(fake) == [{"chunk_ids": ["h7"], "reason": "forget_command"}]
+    assert not [n for n, _ in fake.calls if n == "recent_memory"]
+
+
+def test_right_is_only_what_the_speaker_said() -> None:
+    from custom_components.vornik.memory_api import CorrectTool
+
+    keys = {str(k): k for k in CorrectTool.parameters.schema}
+    text = keys["right"].description.lower()
+    assert "only" in text and "said" in text
+
+
+async def test_outcome_is_logged_with_ids_only(hass: HomeAssistant, clock, caplog) -> None:
+    fake, entry = await _setup(hass)
+    fake.recall_hits = [{"chunk_id": "h7", "content": "The cleaner comes on Fridays"}]
+    api = await _api(hass, entry)
+    await _call(api, "recall", query="cleaner")
+    caplog.set_level("INFO", logger="custom_components.vornik")
+    await _call(api, "correct", which="cleaner")
+    logged = [r.getMessage() for r in caplog.records if r.name.startswith("custom_components.vornik")]
+    assert any("h7" in m and "refuted 1" in m for m in logged), logged
+    assert not any("cleaner" in m.lower() or "sk-vornik" in m for m in logged)
+
+
+async def test_not_found_is_logged(hass: HomeAssistant, clock, caplog) -> None:
+    fake, entry = await _setup(hass)
+    api = await _api(hass, entry)
+    await _call(api, "remember", note="The bins go out on Tuesday")
+    fake.notes.clear()
+    caplog.set_level("INFO", logger="custom_components.vornik")
+    await _call(api, "correct", which="bins")
+    logged = [r.getMessage() for r in caplog.records if r.name.startswith("custom_components.vornik")]
+    assert any("correct" in m and "not found" in m for m in logged), logged
+
+
+@pytest.mark.parametrize("admit", [True, False])
+async def test_replacement_outcome_is_logged(hass: HomeAssistant, clock, caplog, admit) -> None:
+    fake, entry = await _setup(hass)
+    fake.recall_hits = [{"chunk_id": "h7", "content": "The cleaner comes on Fridays"}]
+    api = await _api(hass, entry)
+    await _call(api, "recall", query="cleaner")
+    fake.admit = admit
+    caplog.set_level("INFO", logger="custom_components.vornik")
+    await _call(api, "correct", which="cleaner", right="The cleaner comes on Thursdays")
+    logged = [r.getMessage() for r in caplog.records if r.name.startswith("custom_components.vornik")]
+    want = "replacement noted" if admit else "replacement not noted"
+    assert any(m == f"correct: chunk h7 {want}" for m in logged), logged

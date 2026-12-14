@@ -47,6 +47,8 @@ The entry registers the API only if the key is offered both `recall` and `rememb
 - Each note is marked unverified, and Lara says so when she notes it.
 - `correct` reaches only recent notes on the same device; an older one is reached by asking
   about it first. Typed chat without a device shares one list.
+- Each `correct` outcome is logged at INFO with the note's id only (never its text), so
+  "Done, I've forgotten that." can be checked in the Home Assistant log.
 - A static key is sent as a bearer token. Over plain HTTP, keep Vornik's port reachable only
   from the Home Assistant host.
 

@@ -118,7 +118,10 @@ class CorrectTool(_MemoryTool):
     parameters = probatio.Schema(
         {
             probatio.Required("which", description="the wrong note, in the speaker's words"): str,
-            probatio.Optional("right", description="the correct fact, one sentence"): str,
+            probatio.Optional(
+                "right",
+                description="only if the speaker said the correct fact: that fact, one sentence",
+            ): str,
             probatio.Optional("date", description="YYYY-MM-DD, if the fact is about a day"): str,
         }
     )
@@ -140,6 +143,7 @@ class CorrectTool(_MemoryTool):
             return llm.ToolResult(data={"result": memory.MSG_NOTHING_RECENT})
         entry = memory.choose(entries, which)
         if entry is None:
+            _LOGGER.info("correct: unclear which of %s notes", len(entries))
             return llm.ToolResult(data={"result": memory.which_one(entries)})
         state = {"refuted": False}
         try:
@@ -166,6 +170,7 @@ class CorrectTool(_MemoryTool):
                 None,
             )
             if chunk_id is None:
+                _LOGGER.info("correct: written note not found in recent memory")
                 return memory.MSG_NOT_FOUND
         done = await self._vornik(
             "memory_correct", {"chunk_ids": [chunk_id], "reason": "forget_command"}
@@ -173,15 +178,19 @@ class CorrectTool(_MemoryTool):
         if done is None:
             return memory.MSG_UNREACHABLE
         count = done.get("refuted_count")
+        _LOGGER.info("correct: chunk %s refuted %s", chunk_id, count)
         self._recent.drop(self._device, entry)
         if not isinstance(count, int) or count < 1:
+            _LOGGER.info("correct: chunk %s not found by Vornik", chunk_id)
             return memory.MSG_NOT_FOUND
         state["refuted"] = True
         if right is None:
             return memory.MSG_FORGOTTEN
         writer = RememberTool(self._client, self._recent, self._device)
         answer = await writer.write(right, raw_date)
-        return memory.MSG_REPLACED if answer == memory.MSG_NOTED else memory.MSG_HALF
+        noted = answer == memory.MSG_NOTED
+        _LOGGER.info("correct: chunk %s replacement %s", chunk_id, "noted" if noted else "not noted")
+        return memory.MSG_REPLACED if noted else memory.MSG_HALF
 
 
 class VornikMemoryAPI(llm.API):
