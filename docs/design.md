@@ -245,7 +245,8 @@ label** is the request's first words, at most 40 characters, cut at a word.
 ### 6.4 The task map and its states
 
 The task map is persisted in the integration's store (`vornik.work.<entry_id>`), together with
-the webhook id and the day's count. Entries are dropped 30 days after they start.
+the webhook id and the day's count. Each entry carries its kept files' records (§6.8). Entries
+are dropped 30 days after they start, with their files.
 
 | from | to | when |
 |---|---|---|
@@ -393,8 +394,110 @@ in the store, POST only.
   model. They are removed from what is announced or sent to a phone: no model reads those, so
   the tags would only be noise there, and those paths have no in-band boundary at all. Keeping
   the tags is the default; only the two people paths ask for them to be removed.
+- **Files kept from a result (§6.8)** are read only by a signed-in user who holds the link,
+  which goes to the chosen phones like the text.
 - **Spoken in a room means heard by whoever is there.** The device filter and the phone-only
   list exist for that.
+
+### 6.8 Files in a result (ha-vornik #4; designed 2026-12-15, not built)
+
+`result` inlines a result's text files, so they already reach the phones. A binary file (an
+image, a PDF) does not: Vornik offers it only as a download link that lasts five minutes, so a
+link sent to a phone is dead by the time it is tapped. The integration therefore fetches the
+file once, keeps it, and sends the chosen phones a link to its own copy.
+
+**Only with a key that allows it.** The work key may also be offered `list_artifacts` and
+`read_artifact`. Without them, nothing changes: text only, as today. The registration gate does
+not require them.
+
+**When.** At a phone delivery of a completed result, and at `send_result_to_phone`. Never for a
+room announcement, and never into a model's turn: `work_result` does not mention files.
+**Once per entry:** the first phone delivery or `send_result_to_phone` fetches, and the entry
+records what it got (each kept file's stored name, original name, `mime_type` and size) and
+that the fetch has run. Every later delivery, repeated (§6.5 "at least once") or asked for, only
+links what was kept; a file dropped the first time is not tried again, and the message keeps
+saying it couldn't be fetched. Every path that can fetch (a delivery from the timer, one from a push, and
+`send_result_to_phone`) takes the same per-entry gate that already keeps one read or delivery
+per entry at a time, so two never fetch at once.
+
+**Which files.** `list_artifacts(task_id, execution_id)` lists each output with `artifact_id`,
+`mime_type`, `name`, `size_bytes` and `sha256` (seen on the reference install, 2026-12-15).
+`task_id` is the entry's; `execution_id` is a field of the `result` answer (seen on the same
+install). The integration takes the outputs whose `mime_type` does not start with `text/` (text
+is already in the message), in order, at most 3, each at most 20 MiB (Vornik's own limit is 32
+MiB). A file over the size limit is named in the message and not fetched; outputs past the third
+are counted in it ("2 more files are in Vornik").
+
+**Fetching.** `read_artifact` answers a binary file with `{"kind": "binary", "download_url": ...,
+"expires_at": ...}` (from Vornik's own companion tests, not its documentation). `expires_at` is
+not used: the download starts at once. The download:
+
+1. is refused unless the link's scheme, host and port equal those of the config entry's Vornik address (the one its key talks to), completed as in §2, so a result cannot make Home Assistant
+   fetch from anywhere else;
+2. sends no bearer token: the link carries its own;
+3. follows no redirect: a link that answers with one is dropped, so the token in it never
+   travels to another host;
+4. is an `aiohttp` stream, stopped at the size limit, written in a worker thread so the event
+   loop never waits on the disk;
+5. is kept only if its SHA-256 equals the one `list_artifacts` gave.
+
+**Time.** One 60-second budget covers the whole fetch per entry. `list_artifacts` comes first,
+then each file in order: its `read_artifact` (at most 10 seconds) and its download, which may use
+whatever the budget has left. A file that runs out of budget is dropped like any other failure,
+and the files after it are not tried, because the budget is spent. Any other failure (a checksum mismatch, a redirect) drops
+only that file, and the next one is tried.
+
+The fetch runs before the notify call and outside the attempt (§6.5), so no attempt fails
+because of a file. It delays that one delivery by at most 60 seconds, once per entry. The
+attempt's own calls keep their own timeouts. A file that fails any step, including one that passes the size
+limit while it streams, is dropped, the message says so ("1 file couldn't be fetched"), and the
+delivery goes on.
+The text is the result; a file is an addition, so no file failure can fail the delivery.
+
+**Keeping.** In the integration's own folder, `<config>/vornik_files/`, which no Home
+Assistant page lists (`.storage` is Home Assistant's, and holds JSON only). Each file gets a fresh random 128-bit name and keeps its extension, reduced to
+letters and digits, at most 8 characters; the original name is kept only in the entry, for the
+message. Nothing outside the integration can guess a path, and a name from Vornik never
+reaches the file system, so there is no traversal to guard. The entry's files are deleted when
+the entry is dropped (30 days). The folder is capped at 200 MiB across all entries. When a newly kept
+file takes the total past it, whole entries' files are deleted, the entry whose files were kept
+earliest first, until the total is at or under the cap. The entry being fetched is never
+deleted, and since one entry holds at most 3 × 20 MiB = 60 MiB, the cap always holds it and at
+least two more. One lock guards the folder, so two entries never delete at once. Home
+Assistant never opens a stored file.
+
+**Serving.** One view, `/api/vornik/file/<name>`, which requires a signed-in Home Assistant user
+and serves only names it holds (a deleted file's link answers 404; the message already sent is
+unchanged), with the stored `mime_type` and
+`Content-Disposition: attachment`, so a browser downloads a file rather than renders it.
+
+**Linking.** The phone message ends with one line per file: its name and size. The first image
+is also the notification's picture (`image`, the view's path; the companion app fetches it with
+its own sign-in, which is the same check, not an exemption), and tapping the notification opens the first file. Neither form has been
+tried: both must work on Android and iOS on the reference install before the section counts as
+built.
+
+**Who can see them.** The view checks that the user is signed in, not who it is: any Home
+Assistant user who has a link can open it, a non-administrator account included, which is what
+a guest's account is. The name is a random 128-bit value and the link goes
+only to the chosen phones, as the text does, so in practice only they hold it, and a phone-only
+workflow's files are as private as its text. An administrator can still read the folder on disk. This is §6.7's fourth
+path.
+
+**What the message says, and the log.**
+
+| case | message | log |
+|---|---|---|
+| kept | the file's name and size | INFO |
+| over 20 MiB by `size_bytes` | "<name> is too big to send; it is in Vornik" | INFO |
+| past the third | "2 more files are in Vornik" | none |
+| origin refused, redirect, size limit while streaming, timeout, checksum mismatch | counted in "1 file couldn't be fetched" | WARNING |
+| not tried because the budget ran out | counted in the same line | WARNING |
+| a later delivery of an entry that dropped a file | the same line again | none: the fetch does not run again |
+| deleted to stay under the cap | none (its link answers 404) | INFO, with the entry and the bytes freed |
+
+Each log line names the run and the artifact id, never the download link (it carries a token)
+and never a file's bytes.
 
 ## 7. Testing
 
