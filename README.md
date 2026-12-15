@@ -1,84 +1,112 @@
 # Vornik for Home Assistant
 
-Gives Home Assistant's voice assistant a household memory kept in
-[Vornik](https://github.com/EaseIT-cz/vornik). It registers one LLM API, **Vornik memory**,
-which has three tools:
+Gives Home Assistant's voice assistant a **memory** ("remember that the plumber comes on
+Tuesday") and lets it **hand longer jobs to [Vornik](https://github.com/EaseIT-cz/vornik)**
+("find me a cheap 64 GB USB stick"). When a job is done, the answer is spoken in the room you
+asked from, or sent to your phone.
 
-- **recall**: look up something the household said before. It returns the three best notes,
+[![Open your Home Assistant instance and add this repository in HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=grinco&repository=ha-vornik&category=integration)
+
+> [!TIP]
+> **No Vornik yet?** Open Claude Code, Codex or another coding agent that can run commands on
+> the computer where Vornik should live, and paste this:
+>
+> ```text
+> Set up Vornik for me. Follow the runbook at https://agents.vornik.io
+> ```
+>
+> It installs Vornik and checks each step. It stops for the two things that stay yours: anything
+> that needs admin rights, and typing your AI model's API key.
+> Prefer to do it by hand? See Vornik's [Getting Started](https://docs.vornik.io/getting-started/).
+
+## Install
+
+You need [HACS](https://hacs.xyz/docs/use/) in Home Assistant, and a running Vornik (the **No Vornik yet?**
+box above).
+
+**1. Get a key for Home Assistant.** In the same coding agent, paste:
+
+```text
+Create a Vornik companion key for Home Assistant on a project called "household" (create the
+project if it does not exist). It should only read and write memory: no workflows, no
+delegation. Print the key once, and tell me the address Home Assistant should use to reach
+Vornik from my home network.
+```
+
+Keep the key it prints: you need it in step 3, and it is shown only once. The address looks like
+`http://192.0.2.10:8080`, with your Vornik
+host's own address and port; the integration adds the rest of the path itself.
+
+**2. Install the integration.** Click the **Add to HACS** button at the top of this page, then
+**Download**. (By hand: HACS → *Custom repositories*, `https://github.com/grinco/ha-vornik`,
+category *Integration*.) Restart Home Assistant when it asks (*Settings → System → Restart*).
+
+**3. Connect it to Vornik.** Click the **Add integration** button:
+
+[![Open your Home Assistant instance and start setting up Vornik.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=vornik)
+
+(Or: *Settings → Devices & services → Add integration → Vornik*.) Choose **A companion key on
+the local network**, then paste the address and the key from step 1.
+
+**4. Give the memory to your voice assistant.** Click:
+
+[![Open your Home Assistant instance and show your voice assistants.](https://my.home-assistant.io/badges/voice_assistants.svg)](https://my.home-assistant.io/redirect/voice_assistants/)
+
+Open your assistant, click the gear next to its **Conversation agent**, and tick **Vornik
+memory** (next to *Assist*). Save.
+
+Try it: *"Remember that the bins go out on Thursday."* Then: *"When do the bins go out?"*
+
+Not working? Open *Settings → System → Repairs*. A Vornik entry there says what is wrong with
+the key.
+
+## Optional: let it do longer jobs
+
+This needs a second key, for a project that runs workflows (searches, research).
+
+**1. Get a work key.** In your coding agent, paste:
+
+```text
+Create a Vornik companion key for Home Assistant that may start workflows on a project called "work"
+(create the project if it does not exist), and read the status and results of those
+workflows. No memory access. Print the key once. Then make sure
+Vornik is allowed to send finished results to my Home Assistant at <your Home Assistant address>:
+if that address is on my home network, add it to the project's companion_push.allowed_cidrs,
+and check that the Vornik host can reach it.
+```
+
+Replace `<your Home Assistant address>` with the address you open Home Assistant at. Keep the key
+it prints: you need it in step 2, and it is shown only once. Vornik
+sends each finished result there; Home Assistant also checks every 5 minutes, in case one is lost.
+
+**2. Add it as a second Vornik entry.** Click the **Add integration** button from step 3 again
+(or *Settings → Devices & services → Add integration → Vornik*), choose **A companion key on the local network**, and paste the same Vornik address as in step 1 and the new key.
+
+**3. Turn it on.** On that entry click **Configure**, tick **The assistant may start work**, and
+pick at least one phone for results. Under **Where Vornik sends results**, choose your external
+address if Vornik is not on your home network.
+
+**4. Give it to your voice assistant.** As in step 4 above, tick **Vornik work** next to
+Vornik memory.
+
+Try it: *"Find me a cheap 64 GB USB stick."* The assistant says it started; the answer comes
+back by itself when it is ready. If nothing comes back, check *Settings → System → Repairs*.
+
+## What it does
+
+**Vornik memory** has three tools:
+
+- **recall**: looks up something the household said before. It returns the three best notes,
   each with its age ("yesterday", "in March"), 600 characters in all.
-- **remember**: note one short fact (up to 500 characters), optionally with the date it is
-  about. Notes are kept for ten years. The integration sets that, not the model.
-- **correct**: forget, or replace, a note that just came up ("no, I said Wednesday", "forget
-  that"). It reaches only a note recalled or noted on the same device in the last 10 minutes,
-  one note per call. The note is refuted in Vornik, not deleted, so it can be restored there.
+- **remember**: notes one short fact (up to 500 characters), optionally with the date it is
+  about. Notes are kept for ten years; the integration sets that, not the model.
+- **correct**: forgets, or replaces, a note that just came up ("no, I said Wednesday", "forget
+  that"). It reaches only a note recalled or noted on the same device in the last 10 minutes, one note per call.
+  The note is refuted in Vornik, not deleted, so it can be restored there.
 
-Select **Vornik memory** in your conversation agent's options (*Control Home Assistant* /
-LLM APIs), next to Assist.
-
-## Why not the built-in MCP client
-
-Home Assistant's MCP client can reach Vornik too, but it puts every tool the key is offered,
-with Vornik's full descriptions, into every turn's prompt. On a cloud model that added about
-0.5 s to turns that use no tool at all. This integration offers two short tools. Every call
-still goes through Vornik's companion endpoint, so Vornik checks the key and its scopes on
-each call as usual.
-
-## Setting it up
-
-This needs a running Vornik. To install one, follow Vornik's
-[Getting Started](https://docs.vornik.io/getting-started/) guide.
-
-1. Install through HACS (custom repository, category *Integration*) and restart.
-2. On the Vornik host, mint a memory-only key on the household project:
-   `vornikctl companion grant --memory-all --no-delegate …` (no `--workflows`).
-3. *Settings → Devices & services → Add integration → Vornik → A companion key on the local
-   network*. Give the MCP address on your LAN (`http://<vornik-host>:<port>/api/v1/mcp/companion`)
-   and the key. The address may be just `http://<vornik-host>:<port>`; the integration adds the path.
-
-The other choice, *Sign in through Vornik's public address*, uses OAuth. Register an OAuth
-client in Vornik and add it under *Application credentials*. Keys minted that way are offered
-every tool their scopes allow, until Vornik can narrow them.
-
-The entry registers the API only if the key is offered both `recall` and `remember` **and**
-`whoami` names the `household` project. Otherwise it raises a repair issue and the assistant gets no memory tools.
-
-## Behaviour
-
-- Each tool call is bounded at 4 seconds, including any token refresh. It is never retried.
-  If Vornik does not answer, the assistant says it can't reach its memory. Vornik's own error text is
-  logged and never shown to the model.
-- Each note is marked unverified, and the assistant says so when it notes it.
-- `correct` reaches only recent notes on the same device; an older one is reached by asking
-  about it first. Typed chat without a device shares one list.
-- Each `correct` outcome is logged at INFO with the note's id only (never its text), so
-  "Done, I've forgotten that." can be checked in the Home Assistant log.
-- A static key is sent as a bearer token. Over plain HTTP, keep Vornik's port reachable only
-  from the Home Assistant host.
-
-## Work (stage 2)
-
-A second entry, with a **work key**, lets the assistant hand work to Vornik and tell you the
-result when it is done. A work key is offered `delegate`, `status`, `result` and `catalog`, and
-no memory tools. It may be an ordinary companion key, which sends your words as the prompt, or a
-broker key, which sends them as the workflow's one text input.
-
-1. Mint a key on the work project. Vornik posts to Home Assistant's webhook when a task ends,
-   at the address the **Where Vornik sends results** option names: the internal URL (Vornik
-   must reach it, and the project must list it in `companion_push.allowed_cidrs`) or the
-   external `https` URL. Home Assistant also reads each open task's status every 5 minutes,
-   in case a push is lost.
-2. Add it as a second Vornik entry (*A companion key on the local network*).
-3. In the entry's options, turn on **The assistant may start work** and pick at least one phone. The
-   rest is optional:
-   - the night-mode alarm panel (`armed_night` holds results until morning);
-   - which satellites may start work (none listed: all);
-   - which workflows the assistant may start (none listed: all);
-   - which workflows are never spoken in a room;
-   - the default workflow;
-   - the most tasks started a day (20).
-4. Select **Vornik work** in the conversation agent, next to Vornik memory.
-
-It registers four tools:
+**Vornik work** needs a key offered `delegate`, `status`, `result` and `catalog`, and no memory
+tools. An ordinary companion key sends your words as the prompt; a broker key sends them as the
+workflow's one text input. It has four tools:
 
 - **start_work**: starts a workflow with the request. A refusal (a device or workflow not
   allowed, the day's limit, no address for the push) begins "Not started:", so the assistant
@@ -87,7 +115,8 @@ It registers four tools:
 - **work_result**: reads a finished result aloud, marked as untrusted quoted text.
 - **send_result_to_phone**: sends the whole result to the phones.
 
-**How results come back:**
+
+### How results come back
 
 - A finished result is announced on the satellite that asked: its `speech` field, or "ready"
   with the full text sent to the phone. With no room, it goes to the phone.
@@ -105,11 +134,47 @@ It registers four tools:
 - A workflow that can write (one that declares `proposes`) is never started and never offered.
 - Home Assistant needs the URL the push option names: internal, or external over `https`.
 
+### Options for work
+
+All are in the work entry's **Configure** dialog:
+
+- the night-mode alarm panel (`armed_night` holds results until morning);
+- which satellites may start work (none listed: all);
+- which workflows the assistant may start (none listed: all);
+- which workflows are never spoken in a room;
+- the default workflow;
+- the most tasks started a day (20).
+
+### Details
+
+- Each tool call is bounded at 4 seconds, including any token refresh. It is never retried.
+  If Vornik does not answer, the assistant says it can't reach its memory. Vornik's own error text is
+  logged and never shown to the model.
+- Each note is marked unverified, and the assistant says so when it notes it.
+- `correct` reaches only recent notes on the same device; an older one is reached by asking
+  about it first. Typed chat without a device shares one list.
+- Each `correct` outcome is logged at INFO with the note's id only (never its text), so
+  "Done, I've forgotten that." can be checked in the Home Assistant log.
+- A static key is sent as a bearer token. Over plain HTTP, keep Vornik's port reachable only
+  from the Home Assistant host.
+
+### Why not Home Assistant's built-in MCP client
+
+It can reach Vornik too, but it puts every tool the key is offered, with Vornik's full
+descriptions, into every turn's prompt. On a cloud model that added about 0.5 s to turns that
+use no tool at all. This integration offers short tools, and Vornik still checks the key on
+every call.
+
+### Signing in with OAuth instead of a key
+
+The other choice in step 3, *Sign in through Vornik's public address*, uses OAuth. Register an
+OAuth client in Vornik and add it under *Settings → Application credentials*. Keys made that
+way are offered every tool their scopes allow, until Vornik can narrow them.
+
+The memory entry works only if its key is offered both `recall` and `remember` **and** Vornik
+says it belongs to the `household` project. Otherwise Home Assistant shows a repair issue and
+the assistant gets no memory tools.
+
 ## Development
 
-```bash
-python3 -m pytest -q          # needs pytest-homeassistant-custom-component
-python3 scripts/mutate.py     # reintroduces known bugs; each must turn a test red
-```
-
-New behaviour starts with a failing test.
+How this integration is built, tested and released: [`docs/ENGINEERING-TENETS.md`](docs/ENGINEERING-TENETS.md).
