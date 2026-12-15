@@ -1,6 +1,6 @@
 # ha-vornik: design
 
-Status: as built in 0.3.3 (2026-12-14). This is the integration's own design. It was moved
+Status: as built in 0.3.5 (2026-12-15). This is the integration's own design. It was moved
 here from the design of the first household that runs it,
 [`docs/vornik-household-design.md`](https://github.com/grinco/homeassistant-config-v2/blob/master/docs/vornik-household-design.md)
 in `grinco/homeassistant-config-v2`. That document keeps the household's choices (which
