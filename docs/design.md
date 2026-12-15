@@ -43,7 +43,7 @@ Two ways to sign in, chosen when the entry is set up:
 - **OAuth through Vornik's public address.** The OAuth client is registered by hand under
   Application credentials, and the endpoints are discovered by RFC 9728, then RFC 8414. Keys
   minted this way are offered every tool their scopes allow, until Vornik can narrow them
-  (vornik-enterprise #1112).
+  (§9).
 
 The address may be given as a bare host; the integration completes it to the companion path.
 
@@ -290,8 +290,8 @@ integration acts on what it reads, never on the state in the push.
 
 **Mode P only.** A `delegate` answer that is lost leaves the entry `pending` until its push. The
 integration never calls `delegate` again for the same `run_ref`. Finding such a task without
-its push needs `list` filtered by `task_type`, which is vornik-enterprise #1110 (mode L, not
-built).
+its push needs `list` filtered by `task_type`, which Vornik does not offer yet (mode L, not
+built; §9).
 
 ### 6.5 Delivery
 
@@ -423,11 +423,11 @@ hourly), `add_api`, `add_mcp_server`, `request_credential`, `set_budget` and `in
 Every widening change is approved on the operator's paired phone, by Vornik.
 
 **The cadence:** recurring work runs on Vornik's schedules, and the integration only delivers.
-It needs vornik-enterprise:
+It needs from Vornik:
 
-- **#1114:** a push on `input-required`, a way to answer a waiting task (the tool
+- a push on `input-required`, a way to answer a waiting task (the tool
   `answer_work`), and a push for scheduled runs;
-- **#1115:** event subscriptions for approvals, write actions, inbox items, scheduled runs and
+- event subscriptions for approvals, write actions, inbox items, scheduled runs and
   connection state.
 
 **The open question:** a one-off at a given time ("at six tonight"). It needs either a Home
@@ -435,14 +435,18 @@ Assistant timer that calls `start_work`, or a Vornik feature.
 
 ## 9. Vornik dependencies
 
-| issue | what | needed for |
-|---|---|---|
-| #1109 | per-key default note expiry | stage 1, an upgrade (the integration sets `ttl_days` today) |
-| #1110 | `list` filtered by `task_type` | stage 2, mode L |
-| #1111 | an OAuth redirect preset for Home Assistant | easier OAuth sign-in |
-| #1112 | narrow OAuth keys to the tools their scopes need | OAuth keys without the extra tools |
-| #1114 | input-required push, answering a waiting task, scheduled-run pushes | `answer_work`; stage 3 |
-| #1115 | event subscriptions | stage 3 |
+Features this integration waits for. None has shipped yet: watch the
+[Vornik release notes](https://docs.vornik.io/release-notes/), and pick each up when a release
+ships it.
+
+| Vornik feature | needed for |
+|---|---|
+| per-key default note expiry | stage 1, an upgrade (the integration sets `ttl_days` today) |
+| `list` filtered by `task_type` | stage 2, mode L (#8) |
+| an OAuth redirect preset for Home Assistant | easier OAuth sign-in |
+| narrow OAuth keys to the tools their scopes need | OAuth keys without the extra tools |
+| input-required push, answering a waiting task, scheduled-run pushes | `answer_work` (#9); stage 3 (#12) |
+| event subscriptions | stage 3 (#12) |
 
 ## 10. Decided, so do not reopen without new evidence
 
