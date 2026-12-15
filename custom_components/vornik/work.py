@@ -5,7 +5,7 @@ No Home Assistant imports, so every rule here is plain and testable.
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime, time, timedelta
 import json
 import re
@@ -67,6 +67,7 @@ class Entry:
     last_status: float | None = None
     clock: float | None = None  # when the 6 h give-up clock started: `started`, or the end of a wait
     outcome: str | None = None  # "completed" or "unfinished", once the task has ended
+    phones_failed: list[str] = field(default_factory=list)  # phones the last send missed while another got it (#11)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -93,6 +94,11 @@ def label_of(request: str) -> str:
     cut = text[: LABEL_MAX + 1]
     space = cut.rfind(" ")
     return (cut[:space] if space > 0 else text[:LABEL_MAX]).rstrip(" ,.;:")
+
+
+def phone_name(service: str) -> str:
+    """How a phone's notify service is said: mobile_app_kitchen_tablet -> "kitchen tablet"."""
+    return service.removeprefix("mobile_app_").replace("_", " ")
 
 
 def is_final(entry: Entry, now: float) -> bool:

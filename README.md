@@ -129,6 +129,11 @@ workflow's one text input. It has four tools:
   09:00 the next morning, or at once if the hold began before noon and 09:00 has passed.
 - A failed delivery is retried: three times in the room, then three times on the phone. Then a
   repair issue is raised.
+- If one phone gets a result and another does not, it counts as delivered. The phone that missed
+  it is named in the log, in the work status and when you ask to send the result again. Notices
+  (a task waiting for you, one that could not be confirmed) are not tracked this way; a phone
+  that misses one is only in the log.
+- Every **send_result_to_phone** is logged at INFO with the run and how many phones it reached.
 - A task that waits for you in Vornik is told to the phones, and told again after 72 hours.
 - A task still running after 6 hours is cancelled.
 - A workflow that can write (one that declares `proposes`) is never started and never offered.

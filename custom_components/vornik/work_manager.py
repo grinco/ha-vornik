@@ -291,10 +291,11 @@ class WorkManager:
             return "waiting for you in Vornik"
         if e.state in (work.PENDING, work.UNCONFIRMED):
             return "not confirmed"
-        if e.outcome == "unfinished":
-            return "didn't finish"
-        if e.outcome == "completed":
-            return "done"
+        if e.outcome in ("completed", "unfinished"):
+            said = "done" if e.outcome == "completed" else "didn't finish"
+            if e.phones_failed:
+                said += f", not sent to {', '.join(map(work.phone_name, e.phones_failed))}"
+            return said
         return "running"
 
     @staticmethod
@@ -348,8 +349,15 @@ class WorkManager:
         if res is None or not res.get("complete"):
             return "There's no result to send yet." if res else "I can't reach Vornik right now."
         _, text = work.result_text(res, for_people=True)
-        ok = await self._phone(e.label, work.cut(text or "No text in the result.", work.PHONE_MAX))
-        return "Sent to your phone." if ok else "I couldn't reach the phone."
+        phones = len(self.opts.get(CONF_PHONES) or [])  # read before the send: options may change during it
+        sent = await self._phone(e.label, work.cut(text or "No text in the result.", work.PHONE_MAX), e)
+        _LOGGER.info("work: %s send_result_to_phone reached %s of %s phones", e.run_ref[:8], sent, phones)
+        await self._save()
+        if not sent:
+            return "I couldn't reach the phone."
+        if e.phones_failed:
+            return f"Sent to your phone, but not to {', '.join(map(work.phone_name, e.phones_failed))}."
+        return "Sent to your phone."
 
     # ------------------------------------------------------------ pushes
 
@@ -499,14 +507,14 @@ class WorkManager:
             spoken = f"The {e.label} didn't finish" + (" in time." if e.gave_up else ".")
             detail = (spoken + (f" {work.cut(text, 600)}" if text else "")).strip()
             if target == "room":
-                return await self._announce(e, prefix + spoken) and await self._phone(e.label, prefix + detail)
-            return await self._phone(e.label, prefix + detail)
+                return await self._announce(e, prefix + spoken) and bool(await self._phone(e.label, prefix + detail, e))
+            return bool(await self._phone(e.label, prefix + detail, e))
         if target == "room":
             if speech:
                 return await self._announce(e, prefix + speech)
             return (await self._announce(e, prefix + f"Your {e.label} is ready; ask me or check your phone.")
-                    and await self._phone(e.label, prefix + work.cut(text, work.PHONE_MAX)))
-        return await self._phone(e.label, prefix + work.cut(speech or text or "Done, no text.", work.PHONE_MAX))
+                    and bool(await self._phone(e.label, prefix + work.cut(text, work.PHONE_MAX), e)))
+        return bool(await self._phone(e.label, prefix + work.cut(speech or text or "Done, no text.", work.PHONE_MAX), e))
 
     async def _announce(self, e: work.Entry, message: str) -> bool:
         try:
@@ -520,18 +528,27 @@ class WorkManager:
             return False
         return True
 
-    async def _phone(self, title: str, message: str) -> bool:
+    async def _phone(self, title: str, message: str, e: work.Entry | None = None) -> int:
+        """Notify every phone; return the number reached (0 = none). Result sends pass the entry, so a partial
+        miss is kept on it (#11); notices pass none."""
         phones = self.opts.get(CONF_PHONES) or []
-        sent = False
+        sent, failed = 0, []
         for service in phones:
             try:
                 async with asyncio.timeout(30):
                     await self.hass.services.async_call(
                         "notify", service, {"title": f"Vornik: {title}", "message": message}, blocking=True
                     )
-                sent = True
+                sent += 1
             except Exception as err:  # noqa: BLE001
                 _LOGGER.warning("work: notify %s failed: %s", service, err)
+                failed.append(service)
+        if e is not None and sent:
+            # One phone reached is delivered: a retry would repeat the result on that phone.
+            e.phones_failed = failed
+            if failed:
+                _LOGGER.warning("work: %s reached %s of %s phones; not reached: %s",
+                                e.run_ref[:8], sent, len(phones), ", ".join(failed))
         return sent
 
     # ------------------------------------------------------------ the house

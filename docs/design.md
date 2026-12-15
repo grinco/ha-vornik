@@ -256,7 +256,7 @@ the webhook id and the day's count. Entries are dropped 30 days after they start
 | `running` | `waiting` | a `status` read says `AWAITING_INPUT`, `AWAITING_APPROVAL` or `PAUSED`; the phones are told once |
 | `waiting` | `running` | a `status` read says running, or a push arrives; the 6 h clock restarts |
 | `running`, `waiting` | `held` | the task ended at night and the route is the room |
-| `running`, `held`, `waiting` | `delivered` | the announce or notify call returned |
+| `running`, `held`, `waiting` | `delivered` | every call the route makes returned: the announce, and where text also goes to the phones, at least one phone. One phone reached counts, as before 0.3.4. A phone that missed it is kept in `phones_failed`, warned in the log, and named by `work_status` and `send_result_to_phone` (#11). It is not retried: a retry would repeat the result on the phone that got it |
 | `running`, `held`, `waiting` | same state, `attempts` + 1, `retry_at` set | an attempt failed with attempts left |
 | `running`, `held`, `waiting` | `undelivered` | the last attempt failed; one repair issue per run, naming the label |
 | any | (dropped) | 30 days old |
