@@ -1,7 +1,7 @@
 """Stage 2's runtime: the task map, the webhook, the timer and delivery (design §15.2, §7).
 
 Mode P only (push, plus a `status` read every 5 minutes of every open entry that holds a task id);
-mode L waits for vornik-enterprise#1110.
+mode L waits for Vornik's `list` to filter by task type (design §9).
 """
 
 from __future__ import annotations
