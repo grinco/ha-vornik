@@ -219,6 +219,7 @@ retried after a refusal.)
 | `work_status` | none | the last 7 days' entries, newest first, at most 5: label, state, age; open entries are read with `status` first |
 | `work_result` | `which` | reads `result`: the `speech` field, else the first 600 characters, quoted and marked as untrusted text |
 | `send_result_to_phone` | `which` | sends the whole result text (up to 3500 characters) to the phones |
+| `cancel_work` | `which` | (#22) Offered only when the key lists Vornik's `cancel`. Cancels a `running` or `waiting` entry, then a status read decides, because Vornik's `cancel` does nothing to a task that has already ended. Only `CANCELLED` marks the entry `cancelled`: final, never delivered, and a later push for it is dropped unread. A task that ended any other way is delivered as usual, and the answer says it had finished. If Vornik refuses the cancel (it says so), the cancel or the read fails, or the task is still running, nothing is marked and the answer begins "Not cancelled:"; the next push or the 5-minute status read settles it. Refused, with the reason: from a device that may not start work, and for an unconfirmed, finished (held included) or busy entry or one whose result is being retried. The day's count is not given back: the task may have cost something already |
 
 **`start_work` refusals.**
 
@@ -258,6 +259,7 @@ the webhook id and the day's count. Entries are dropped 30 days after they start
 | `running`, `waiting` | `held` | the task ended at night and the route is the room |
 | `running`, `held`, `waiting` | `delivered` | every call the route makes returned: the announce, and where text also goes to the phones, at least one phone. One phone reached counts, as before 0.3.4. A phone that missed it is kept in `phones_failed`, warned in the log, and named by `work_status` and `send_result_to_phone` (#11). It is not retried: a retry would repeat the result on the phone that got it |
 | `running`, `held`, `waiting` | same state, `attempts` + 1, `retry_at` set | an attempt failed with attempts left |
+| `running`, `waiting` | `cancelled` | `cancel_work`, once Vornik's `cancel` returned (#22) |
 | `running`, `held`, `waiting` | `undelivered` | the last attempt failed; one repair issue per run, naming the label |
 | any | (dropped) | 30 days old |
 

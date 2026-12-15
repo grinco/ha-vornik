@@ -77,6 +77,8 @@ class FakeWork(FakeVornik):
 
             for _ in range(int(self.result_delay)):
                 await asyncio.sleep(0)
+            if self.status_of.get(args["task_id"]) in ("COMPLETED", "FAILED", "CANCELLED"):
+                return {"task_id": args["task_id"], "status": self.status_of[args["task_id"]]}  # a no-op, as in Vornik
             self.status_of[args["task_id"]] = "CANCELLED"
             return {"task_id": args["task_id"], "status": "CANCELLED"}
         return {}
@@ -178,15 +180,26 @@ async def test_work_key_off_by_default_registers_nothing(hass: HomeAssistant, ho
     assert not [i for (d, _), i in ir.async_get(hass).issues.items() if d == DOMAIN]
 
 
-async def test_work_key_with_stage_two_registers_four_tools(hass: HomeAssistant, house) -> None:
+async def test_work_key_with_stage_two_registers_five_tools(hass: HomeAssistant, house) -> None:
     entry = await setup_entry(hass, FakeWork(), options=OPTIONS)
     api = await _api(hass, entry, None)
-    assert sorted(t.name for t in api.tools) == ["send_result_to_phone", "start_work", "work_result", "work_status"]
+    assert sorted(t.name for t in api.tools) == [
+        "cancel_work", "send_result_to_phone", "start_work", "work_result", "work_status"]
     assert api.api.name == "Vornik work"
     assert "instructions" in api.api_prompt and len(api.api_prompt.split()) <= 80
     # The model has no other way to look things up, and a refusal is final: say why, no retry.
     assert "only way to have something new looked up" in api.api_prompt
     assert "Not started:" in api.api_prompt and "do not try again" in api.api_prompt
+
+
+async def test_a_key_without_cancel_gets_no_cancel_tool(hass: HomeAssistant, house) -> None:
+    """#22: cancel_work is offered only when the key may call Vornik's cancel."""
+    fake = FakeWork()
+    fake.tools = [t for t in fake.tools if t != "cancel"]
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    api = await _api(hass, entry, None)
+    assert "cancel_work" not in [t.name for t in api.tools]
+    assert "cancel_work" not in api.api_prompt
 
 
 # ---------------------------------------------------------------- starting work
@@ -810,6 +823,157 @@ async def test_every_phone_reached_clears_the_failure(hass: HomeAssistant, house
     async_mock_service(hass, "notify", BROKEN)  # the phone is back
     answer = await _call(await _api(hass, entry, None), "send_result_to_phone", which="latest")
     assert e.phones_failed == [] and answer == "Sent to your phone."
+
+
+def _cancels(fake) -> list[dict[str, Any]]:
+    return [a for n, a in fake.calls if n == "cancel"]
+
+
+async def test_cancel_by_voice_stops_the_task_and_nothing_is_delivered(
+    hass: HomeAssistant, house, hass_client_no_auth, caplog: pytest.LogCaptureFixture
+) -> None:
+    """#22: "cancel the flight search" cancels the task in Vornik; a later end is never delivered."""
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    client = await hass_client_no_auth()
+    await _start(hass, entry, request="flights to Lisbon")
+    [e] = _mgr(entry).entries.values()
+    api = await _api(hass, entry, hass.data["_test_devices"]["sat"])
+    answer = await _call(api, "cancel_work", which="flights to lisbon")
+    assert answer == "Cancelled the flights to Lisbon."
+    assert [c["task_id"] for c in _cancels(fake)] == ["task_1"] and e.state == "cancelled"
+    fake.fail("task_1")  # Vornik ends it as cancelled; the push must not be delivered
+    caplog.set_level("DEBUG", logger="custom_components.vornik")
+    await _push(hass, client, entry, e.push_token, {"task_id": "task_1", "state": "cancelled"})
+    assert house["announce"] == [] and house["phone"] == []
+    assert any("push dropped" in r.getMessage() for r in caplog.records)  # a cancelled entry is final: its push is not read
+    assert "cancelled" in (await _call(api, "work_status")).lower()
+
+
+async def test_cancel_refuses_what_is_not_running(hass: HomeAssistant, house, hass_client_no_auth) -> None:
+    """#22: a finished task is not cancelled, and Vornik is not called."""
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    client = await hass_client_no_auth()
+    await _start(hass, entry, device=None)
+    [e] = _mgr(entry).entries.values()
+    fake.finish("task_1")
+    await _push(hass, client, entry, e.push_token, {"task_id": "task_1", "state": "completed"})
+    api = await _api(hass, entry, None)
+    assert "already finished" in await _call(api, "cancel_work", which="latest")
+    assert _cancels(fake) == [] and e.state == "delivered"
+
+
+async def test_cancel_never_guesses_between_two(hass: HomeAssistant, house) -> None:
+    """#22: two matching tasks are listed, not guessed between."""
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    await _start(hass, entry, request="flights to Lisbon")
+    await _start(hass, entry, request="flights to Porto")
+    api = await _api(hass, entry, None)
+    answer = await _call(api, "cancel_work", which="flights")
+    assert "flights to Lisbon" in answer and "flights to Porto" in answer
+    assert _cancels(fake) == []
+
+
+async def test_cancel_follows_the_device_filter(hass: HomeAssistant, house) -> None:
+    """#22: a device that may not start work may not cancel it either."""
+    fake = FakeWork()
+    opts = {**OPTIONS, "work_devices": [hass.data["_test_devices"]["sat"]]}
+    entry = await setup_entry(hass, fake, options=opts)
+    await _start(hass, entry, device="sat")
+    api = await _api(hass, entry, hass.data["_test_devices"]["kid"])
+    assert await _call(api, "cancel_work", which="latest") == "Not cancelled: work can't be cancelled from this device."
+    assert _cancels(fake) == []
+
+
+async def test_a_cancel_that_loses_the_race_keeps_the_result(hass: HomeAssistant, house) -> None:
+    """#22 review: the task finished in Vornik before the cancel reached it. The result is delivered, not lost."""
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    await _start(hass, entry, device=None)
+    [e] = _mgr(entry).entries.values()
+    fake.finish("task_1", speech="Two flights.", text="Report.")  # done in Vornik; no push has arrived yet
+    answer = await _call(await _api(hass, entry, None), "cancel_work", which="latest")
+    assert "already finished" in answer and not answer.startswith("Cancelled")
+    assert e.state == "delivered" and "Two flights." in house["phone"][0].data["message"]
+
+
+async def test_cancel_twice_and_while_busy(hass: HomeAssistant, house) -> None:
+    """#22 review: a second cancel says so; a cancel while a read or delivery runs is refused."""
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    await _start(hass, entry, device=None)
+    [e] = _mgr(entry).entries.values()
+    api = await _api(hass, entry, None)
+    _mgr(entry)._busy.add(e.run_ref)
+    assert "right now" in await _call(api, "cancel_work", which="latest")
+    _mgr(entry)._busy.discard(e.run_ref)
+    assert _cancels(fake) == []
+    assert (await _call(api, "cancel_work", which="latest")).startswith("Cancelled")
+    assert "already cancelled" in await _call(api, "cancel_work", which="latest")
+    assert len(_cancels(fake)) == 1
+
+
+async def test_an_unconfirmed_cancel_marks_nothing(hass: HomeAssistant, house) -> None:
+    """#22 round 2: the cancel went through but the status read failed. Nothing is marked; the next read settles it."""
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    await _start(hass, entry, device=None)
+    [e] = _mgr(entry).entries.values()
+    fake.finish("task_1", speech="Two flights.", text="Report.")  # ended just before the cancel
+    fake.fail_on["status"] = VornikError("down")
+    answer = await _call(await _api(hass, entry, None), "cancel_work", which="latest")
+    assert answer.startswith("Not cancelled:") and e.state == "running"
+    del fake.fail_on["status"]
+    await _mgr(entry)._read_status(e)  # the 5-minute backstop
+    assert e.state == "delivered" and "Two flights." in house["phone"][0].data["message"]
+
+
+async def test_cancel_refuses_an_entry_whose_result_is_being_retried(hass: HomeAssistant, house) -> None:
+    """#22: an armed retry means the task finished; it is not cancelled."""
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    await _start(hass, entry, device=None)
+    [e] = _mgr(entry).entries.values()
+    e.retry_at = 1e12
+    assert "being delivered" in await _call(await _api(hass, entry, None), "cancel_work", which="latest")
+    assert _cancels(fake) == []
+
+
+async def test_cancel_refuses_an_unconfirmed_start(hass: HomeAssistant, house) -> None:
+    """#22: a start Vornik never confirmed has no task to cancel."""
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    await _start(hass, entry, device=None)
+    [e] = _mgr(entry).entries.values()
+    e.state, e.task_id = "unconfirmed", None
+    assert "isn't confirmed yet" in await _call(await _api(hass, entry, None), "cancel_work", which="latest")
+    assert _cancels(fake) == []
+
+
+async def test_a_cancel_vornik_refuses_says_so(hass: HomeAssistant, house) -> None:
+    """#22 round 4: Vornik answered no; the person is not told it couldn't be reached."""
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    await _start(hass, entry, device=None)
+    [e] = _mgr(entry).entries.values()
+    fake.fail_on["cancel"] = VornikToolError("the task is already COMPLETED; there is nothing to cancel")
+    answer = await _call(await _api(hass, entry, None), "cancel_work", which="latest")
+    assert answer.startswith("Not cancelled:") and "refused" in answer and "reach" not in answer
+    assert e.state == "running"
+
+
+async def test_cancel_that_fails_leaves_the_task_running(hass: HomeAssistant, house) -> None:
+    """#22: if Vornik does not answer, nothing is marked cancelled and the person is told."""
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    await _start(hass, entry, device=None)
+    [e] = _mgr(entry).entries.values()
+    fake.fail_on["cancel"] = VornikError("down")
+    answer = await _call(await _api(hass, entry, None), "cancel_work", which="latest")
+    assert answer.startswith("Not cancelled:") and "couldn't reach Vornik" in answer
+    assert e.state == "running"
 
 
 async def test_task_map_survives_a_reload(hass: HomeAssistant, house) -> None:

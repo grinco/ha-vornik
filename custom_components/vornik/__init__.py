@@ -101,7 +101,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: VornikConfigEntry) -> bo
             await manager.async_start()
             entry.runtime_data.work = manager
             entry.async_on_unload(manager.async_stop)
-            entry.async_on_unload(llm.async_register_api(hass, VornikWorkAPI(hass, entry.entry_id, manager)))
+            entry.async_on_unload(llm.async_register_api(hass, VornikWorkAPI(hass, entry.entry_id, manager, "cancel" in tools)))
         return True
 
     if MEMORY_TOOLS <= tools and project == expected:

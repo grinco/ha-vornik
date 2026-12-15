@@ -89,7 +89,7 @@ address if Vornik is not on your home network.
 **4. Give it to your voice assistant.** As in step 4 above, tick **Vornik work** next to
 Vornik memory.
 
-Try it: *"Find me a cheap 64 GB USB stick."* The assistant says it started; the answer comes
+Try it: *"Find me a cheap 64 GB USB stick."* The assistant says it started (*"cancel that"* stops it); the answer comes
 back by itself when it is ready. If nothing comes back, check *Settings → System → Repairs*.
 
 ## What it does
@@ -106,7 +106,7 @@ back by itself when it is ready. If nothing comes back, check *Settings → Syst
 
 **Vornik work** needs a key offered `delegate`, `status`, `result` and `catalog`, and no memory
 tools. An ordinary companion key sends your words as the prompt; a broker key sends them as the
-workflow's one text input. It has four tools:
+workflow's one text input. It has five tools:
 
 - **start_work**: starts a workflow with the request. A refusal (a device or workflow not
   allowed, the day's limit, no address for the push) begins "Not started:", so the assistant
@@ -114,6 +114,8 @@ workflow's one text input. It has four tools:
 - **work_status**: lists the work started in the last week.
 - **work_result**: reads a finished result aloud, marked as untrusted quoted text.
 - **send_result_to_phone**: sends the whole result to the phones.
+- **cancel_work**: stops a task that is still running ("cancel the flight search"). It is never
+  delivered afterwards. Offered only when the key may cancel tasks in Vornik.
 
 
 ### How results come back

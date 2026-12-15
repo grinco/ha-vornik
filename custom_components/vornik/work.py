@@ -32,6 +32,7 @@ FRESH = 15 * 60.0  # a task that finishes within this many seconds of `started` 
 # Every state an entry can hold (design §7's table, rev 46's `waiting`).
 PENDING, RUNNING, WAITING, HELD = "pending", "running", "waiting", "held"
 DELIVERED, UNDELIVERED, UNCONFIRMED = "delivered", "undelivered", "unconfirmed"
+CANCELLED = "cancelled"  # cancelled by the person (#22); final, never delivered
 OPEN = (RUNNING, WAITING, HELD)
 
 _END = {"COMPLETED", "FAILED", "CANCELLED", "CANCELED", "CLOSED"}
@@ -102,8 +103,8 @@ def phone_name(service: str) -> str:
 
 
 def is_final(entry: Entry, now: float) -> bool:
-    """No further transition: delivered, undelivered, or unconfirmed at 24 h."""
-    if entry.state in (DELIVERED, UNDELIVERED):
+    """No further transition: delivered, undelivered, cancelled, or unconfirmed at 24 h."""
+    if entry.state in (DELIVERED, UNDELIVERED, CANCELLED):
         return True
     return entry.state == UNCONFIRMED and now - entry.started >= UNCONFIRMED_FINAL
 
