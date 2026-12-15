@@ -724,6 +724,94 @@ async def test_send_result_to_phone(hass: HomeAssistant, house) -> None:
     assert "Whole report text." in house["phone"][0].data["message"]
 
 
+BROKEN = "mobile_app_broken_phone"
+
+
+def _broken_phone(hass: HomeAssistant) -> None:
+    from homeassistant.exceptions import HomeAssistantError
+
+    async def fail(call) -> None:
+        hass.data.setdefault("_broken_calls", []).append(call)
+        raise HomeAssistantError("phone unreachable")
+
+    hass.services.async_register("notify", BROKEN, fail)
+
+
+async def test_send_result_to_phone_is_logged_with_its_run_ref(
+    hass: HomeAssistant, house, caplog: pytest.LogCaptureFixture
+) -> None:
+    """#10: every send_result_to_phone leaves one INFO line naming the run, to trace it in the log."""
+    caplog.set_level("INFO")
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    api = await _api(hass, entry, None)
+    await _start(hass, entry)
+    [e] = _mgr(entry).entries.values()
+    fake.finish("task_1", text="Whole report text.")
+    await _call(api, "send_result_to_phone", which="latest")
+    lines = [r.getMessage() for r in caplog.records
+             if r.levelname == "INFO" and e.run_ref[:8] in r.getMessage() and "send_result_to_phone" in r.getMessage()]
+    assert len(lines) == 1 and "1 of 1" in lines[0]
+    assert "Whole report" not in lines[0]  # the log names the run, never the result
+
+
+async def test_a_partial_phone_failure_is_reported(
+    hass: HomeAssistant, house, hass_client_no_auth, caplog: pytest.LogCaptureFixture
+) -> None:
+    """#11: one phone reached still counts as delivered, but the one that failed is named."""
+    _broken_phone(hass)
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options={**OPTIONS, "phones": [PHONE, BROKEN]})
+    client = await hass_client_no_auth()
+    await _start(hass, entry, device=None)
+    [e] = _mgr(entry).entries.values()
+    fake.finish("task_1", speech="Two flights.", text="Report.")
+    await _push(hass, client, entry, e.push_token, {"task_id": "task_1", "state": "completed"})
+    assert e.state == "delivered" and e.retry_at is None  # not retried: that would repeat it on the good phone
+    assert len(house["phone"]) == 1 and len(hass.data["_broken_calls"]) == 1
+    assert e.phones_failed == [BROKEN]
+    await hass.config_entries.async_reload(entry.entry_id)
+    [e] = _mgr(entry).entries.values()
+    assert e.phones_failed == [BROKEN]  # kept across a restart
+    warned = [r.getMessage() for r in caplog.records if r.levelname == "WARNING" and e.run_ref[:8] in r.getMessage()]
+    assert warned and "1 of 2" in warned[-1] and BROKEN in warned[-1]
+    status = await _call(await _api(hass, entry, None), "work_status")
+    assert "broken phone" in status.lower()  # the state says which phone missed it
+    assert "phone" in (await _call(await _api(hass, entry, None), "send_result_to_phone", which="latest")).lower()
+    answer = await _call(await _api(hass, entry, None), "send_result_to_phone", which="latest")
+    assert "broken phone" in answer.lower() and "not" in answer.lower()
+
+
+async def test_a_missed_phone_is_named_for_an_unfinished_task_too(hass: HomeAssistant, house, hass_client_no_auth) -> None:
+    """#11: the "didn't finish" notice that misses a phone names it in the status, like a result."""
+    _broken_phone(hass)
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options={**OPTIONS, "phones": [PHONE, BROKEN]})
+    client = await hass_client_no_auth()
+    await _start(hass, entry, device=None)
+    [e] = _mgr(entry).entries.values()
+    fake.fail("task_1")
+    await _push(hass, client, entry, e.push_token, {"task_id": "task_1", "state": "failed"})
+    status = (await _call(await _api(hass, entry, None), "work_status")).lower()
+    assert "didn't finish" in status and "broken phone" in status
+
+
+async def test_every_phone_reached_clears_the_failure(hass: HomeAssistant, house, hass_client_no_auth) -> None:
+    """#11: a later send that reaches every phone clears the named failure."""
+    _broken_phone(hass)
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options={**OPTIONS, "phones": [PHONE, BROKEN]})
+    client = await hass_client_no_auth()
+    await _start(hass, entry, device=None)
+    [e] = _mgr(entry).entries.values()
+    fake.finish("task_1", speech="Two flights.", text="Report.")
+    await _push(hass, client, entry, e.push_token, {"task_id": "task_1", "state": "completed"})
+    assert e.phones_failed == [BROKEN]
+    async_mock_service(hass, "notify", BROKEN)  # the phone is back
+    answer = await _call(await _api(hass, entry, None), "send_result_to_phone", which="latest")
+    assert e.phones_failed == [] and answer == "Sent to your phone."
+
+
 async def test_task_map_survives_a_reload(hass: HomeAssistant, house) -> None:
     fake = FakeWork()
     entry = await setup_entry(hass, fake, options=OPTIONS)

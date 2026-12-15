@@ -233,3 +233,11 @@ def test_vornik_untrusted_wrapper_is_not_spoken_or_sent(output, speech, text) ->
     assert "untrusted_content" not in got_text
     if text is not None:
         assert got_text == text
+
+
+@pytest.mark.parametrize(
+    ("service", "said"),
+    [("mobile_app_kitchen_tablet", "kitchen tablet"), ("mobile_app_x", "x"), ("pixel_7", "pixel 7")],
+)
+def test_phone_name(service, said) -> None:
+    assert work.phone_name(service) == said
