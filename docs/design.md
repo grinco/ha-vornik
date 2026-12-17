@@ -679,13 +679,17 @@ local date and time the model writes, not words.
 ### 8.10 The agent-admin key, probed (2026-12-17)
 
 A real agent-admin key (namespace `homeassistant`, client kind `homeassistant`, daemon
-2026.12.4) was probed with `tools/list` and two reads. What it showed, against §8.2 to §8.5:
+2026.12.3-156) was probed with `tools/list` and two reads. What it showed, against §8.2 to §8.5:
 
 - **The key:** 30 tools, among them `define_workflow`, `show_workflow`, `remove`,
   `list_my_setup`, `request_credential`, `subscribe`, `unsubscribe`, `delegate`, `result`,
   `status` and `list`. `whoami` answers `{project_id: "homeassistant--home", broker: true,
-  client_kind}`, so the stage 1 setup check (`list_tools` + `whoami`) accepts it. The
-  namespace starts with one home project and a budget of 2 USD a month (ceiling 10).
+  client_kind}`. The namespace starts with one home project and a budget of 2 USD a month
+  (ceiling 10).
+- **0.3.6 takes it for a work key:** it is offered `delegate`, `status`, `result` and `catalog`
+  and not `recall`, which is the setup check's whole test for a work key (§2). With
+  `work_enabled` on, setup would register the work API on it. Until setup recognises this kind
+  of key, nobody should add one to Home Assistant.
 - **A schedule is part of a workflow:** `define_workflow` takes `schedule {cron, timezone,
   inputs, notify?}`. Cron has 5 fields and runs at most hourly. The phone approves the
   schedule, its time zone, its inputs and any change. There is no separate schedule object.
@@ -699,8 +703,9 @@ A real agent-admin key (namespace `homeassistant`, client kind `homeassistant`, 
   `credential` and `connection`. Body `{event_id, kind, state, subject_id, project_id?}` holds ids
   and closed states only. Delivery is at least once and in order; `gap` with `events_lost`
   after 7 days offline. A new URL or credential is approved on the phone; changing only `kinds`
-  applies at once. Every `define_workflow`, `remove` and `request_credential` answer carries a
-  `request_id`, the `subject_id` of the matching `approval` event.
+  applies at once. An answer of `awaiting_approval` carries a `request_id`, the
+  `subject_id` of the matching `approval` event. A change that applies at once has none;
+  removing a workflow is one (read in Vornik's source, not observed).
 - **The bearer is optional, and §8.5's paste is harder than written:** `credential` names a
   namespace credential, but `request_credential` asks only for a credential that a server of a
   project already names ("add the server first"). A bare secret for a webhook bearer has no
