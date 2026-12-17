@@ -705,6 +705,15 @@ A real agent-admin key (namespace `homeassistant`, client kind `homeassistant`, 
   no agent-admin tool sets that list. Home Assistant's external URL, which stage 2 already uses,
   needs nothing.
 
+- **A schedule cannot run the work key's workflows.** The key "touches nothing outside namespace
+  `homeassistant`". Its projects' roles get workspace built-ins only (`current_time`,
+  `file_*`, `grep`, `document_render`, `query_api` once an API is approved): no web access.
+  Anything more is an MCP server or an API added to the namespace, each approved on the
+  phone, with its credential entered there. The three shipped recipes (`agenda`,
+  `inbox-digest`, `morning-brief`) each need a mail or calendar MCP server. **§8.3's "a copy
+  of one workflow the work key's catalog offers" is therefore not possible:** the household's
+  existing workflows live in another project, out of the key's reach.
+
 **Consequence for the order of work (§8.9):** results of scheduled runs need no subscription.
 The subscription's remaining use is `approval`: telling the asker at once that a schedule was
 approved or refused, instead of at the next hourly `list_my_setup` read.
