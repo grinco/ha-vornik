@@ -755,8 +755,9 @@ class WorkManager:
             _LOGGER.info("work: lookup of %s failed: %s", e.run_ref[:8], err)
             return
         rows = answer.get("tasks") if isinstance(answer, dict) else None
-        found = [r.get("task_id") for r in rows or [] if isinstance(r, dict) and r.get("task_type") == e.run_ref]
-        if len(found) != 1 or not isinstance(found[0], str) or not found[0]:
+        found = [r["task_id"] for r in rows or [] if isinstance(r, dict) and r.get("task_type") == e.run_ref
+                 and isinstance(r.get("task_id"), str) and r["task_id"]]
+        if len(found) != 1:
             if len(found) > 1:
                 _LOGGER.warning("work: %d tasks carry %s; none adopted", len(found), e.run_ref[:8])
             return

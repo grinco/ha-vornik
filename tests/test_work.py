@@ -46,6 +46,7 @@ class FakeWork(FakeVornik):
         self.lose_answer = False  # delegate creates the task, then its answer is lost (mode L, #8)
         self.task_types: dict[str, str] = {}  # task id -> task_type
         self.ignores_task_type = False  # a daemon older than companion-list-task-type
+        self.during_list = None  # a callable run while a list call is in flight (races)
 
     async def call(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         if name == "whoami":
@@ -67,6 +68,8 @@ class FakeWork(FakeVornik):
                 raise VornikError("connection reset")
             return {"task_id": tid, "status": "QUEUED", "push": self.push}
         if name == "list":
+            if self.during_list:
+                self.during_list()
             want = None if self.ignores_task_type else args.get("task_type")
             rows = [{"task_id": t, "task_type": tt, "status": self.status_of.get(t, "RUNNING"),
                      "workflow": "deep-research", "created_at": "2026-12-17T09:00:00Z"}
@@ -418,9 +421,10 @@ async def test_unconfirmed_entry_found_later_is_delivered_late(hass: HomeAssista
     fake.task_types["task_9"] = e.run_ref
     fake.finish("task_9")
     freezer.tick(timedelta(minutes=5, seconds=1))
-    await _mgr(entry).async_tick()
-    await _mgr(entry).async_tick()
+    await _mgr(entry).async_tick()  # adopts; the status read after it sees COMPLETED
+    await _mgr(entry).async_tick()  # delivery, in case the read left it to the next minute
     assert e.task_id == "task_9" and e.late and e.state == "delivered"
+    assert not [n for n, _ in fake.calls if n == "cancel"]
 
 
 async def test_empty_lookups_change_nothing_and_run_every_five_minutes(hass: HomeAssistant, house, freezer) -> None:
@@ -432,7 +436,7 @@ async def test_empty_lookups_change_nothing_and_run_every_five_minutes(hass: Hom
     for _ in range(12):  # 12 minutes, ticked every minute
         freezer.tick(timedelta(minutes=1))
         await _mgr(entry).async_tick()
-    assert 2 <= len(_lookups(fake)) <= 3
+    assert len(_lookups(fake)) == 3  # at 2, 7 and 12 minutes (LOOKUP_AFTER, then STATUS_EVERY)
     assert e.state == "pending" and e.task_id is None and house["phone"] == []
 
 
@@ -448,6 +452,63 @@ async def test_lookup_adopts_only_an_exact_task_type(hass: HomeAssistant, house,
     freezer.tick(timedelta(minutes=3))
     await _mgr(entry).async_tick()
     assert _lookups(fake) and lost.task_id is None and lost.state == "pending"
+
+
+async def test_an_adopted_late_task_gets_a_fresh_six_hours(hass: HomeAssistant, house, freezer) -> None:
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    fake.fail_on["delegate"] = VornikError("reset")
+    await _start(hass, entry)
+    [e] = _mgr(entry).entries.values()
+    freezer.tick(timedelta(hours=6, minutes=1))
+    await _mgr(entry).async_tick()
+    fake.task_types["task_9"] = e.run_ref  # found late, still running
+    freezer.tick(timedelta(minutes=5))
+    await _mgr(entry).async_tick()
+    assert e.state == "running" and e.task_id == "task_9"
+    freezer.tick(timedelta(hours=5, minutes=50))
+    await _mgr(entry).async_tick()
+    assert e.state == "running" and not [n for n, _ in fake.calls if n == "cancel"]
+    freezer.tick(timedelta(minutes=15))
+    await _mgr(entry).async_tick()
+    assert [a for n, a in fake.calls if n == "cancel"] == [{"task_id": "task_9"}]
+
+
+async def test_a_push_during_the_lookup_wins(hass: HomeAssistant, house, freezer) -> None:
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    fake.lose_answer = True
+    await _start(hass, entry)
+    [e] = _mgr(entry).entries.values()
+    fake.task_types["task_7"] = "another run"
+
+    def push_adopts() -> None:  # what async_push does, while list is in flight
+        e.task_id, e.state = "task_7", "running"
+
+    fake.during_list = push_adopts
+    freezer.tick(timedelta(minutes=3))
+    await _mgr(entry).async_tick()
+    assert e.task_id == "task_7"
+
+
+async def test_a_malformed_row_is_not_counted(hass: HomeAssistant, house, freezer) -> None:
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    fake.lose_answer = True
+    await _start(hass, entry)
+    [e] = _mgr(entry).entries.values()
+    orig = fake.call
+
+    async def with_bad_row(name, args):
+        out = await orig(name, args)
+        if name == "list":
+            out["tasks"].append({"task_id": None, "task_type": e.run_ref})
+        return out
+
+    fake.call = with_bad_row
+    freezer.tick(timedelta(minutes=3))
+    await _mgr(entry).async_tick()
+    assert e.task_id == "task_1"
 
 
 async def test_a_key_without_list_does_not_look_up(hass: HomeAssistant, house, freezer) -> None:

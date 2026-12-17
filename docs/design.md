@@ -296,19 +296,27 @@ and its push may be lost too. The minute timer then looks the task up with
 `list {task_type: run_ref}`:
 
 - **When:** a `pending` entry, or an `unconfirmed` one that is not final yet, with no task id.
-  The first lookup comes 2 minutes after the start (`LOOKUP_AFTER`), when the `delegate` call
-  has long timed out. After that, one lookup every 5 minutes, on the same clock as the status
-  reads (`last_status`).
-- **Adopt:** only a row whose `task_type` equals the entry's `run_ref` exactly, and only when
-  exactly one row does. A daemon older than `companion-list-task-type` ignores the filter and
-  answers with the key's recent tasks; the exact match keeps it from adopting another run's task.
-  Adoption is the push's adoption: the task id is stored, the state becomes `running` (an
-  `unconfirmed` entry is delivered marked "Late:"), the 6 h give-up clock starts at the
-  adoption, and a status read follows.
-- **An empty answer changes nothing.** The entry keeps its 6 h and 24 h clocks. "No such task"
-  is probably true, but it is not acted on: a wrong "not started" would hide a result that
-  later arrives.
-- **Only with `list`:** a key that does not offer Vornik's `list` keeps mode P alone. A failed
+  The first lookup comes 2 minutes after the start (`LOOKUP_AFTER`). By then the 15 s
+  `delegate` call has long timed out, so the lookup cannot race the call that creates the task.
+  After that, one lookup every 5 minutes on the status-read clock (`last_status`). The clock is
+  stamped when a lookup starts, so a failed lookup also waits 5 minutes before the next one.
+- **Adopt:** only a row whose `task_type` equals the entry's `run_ref` exactly and whose
+  `task_id` is a non-empty string, and only when exactly one row does. A daemon that does not
+  advertise the `companion-list-task-type` capability (Vornik before 2026.12.4) ignores the
+  filter and answers with the key's recent tasks; the exact match keeps it from adopting
+  another run's task. `run_ref` is a fresh 128-bit random value and the task map's key, so two
+  entries never share one. Adoption does what a push does: it stores the task id, sets
+  `running`, marks an `unconfirmed` entry "Late:", and reads status, saved before anyone is
+  told. It re-checks under the lock, so a push or the `delegate` answer that got there first wins.
+- **The 6 h give-up clock restarts at adoption.** Without the restart, an entry found after
+  6 h would be cancelled at the next minute. A found task gets the same 6 h as any other.
+- **An empty answer changes nothing.** The entry keeps its 6 h and 24 h clocks. On a daemon
+  that honours the filter, empty means "no such task". But the integration gates on the key
+  offering `list`, not on the capability, so it cannot tell that daemon from an older one,
+  where an empty match is weak evidence. Acting on it (telling the phones "not started" at
+  once) is a follow-up that needs the capability check first.
+- **Only with `list`:** a key that does not offer Vornik's `list` keeps mode P alone. Whether
+  it does is read at setup; a daemon upgraded later is seen after the entry reloads. A failed
   lookup changes nothing.
 - The integration still never calls `delegate` twice for one `run_ref`.
 
