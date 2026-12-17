@@ -573,6 +573,10 @@ connection failing) come the other way: §8.5.
 
 ### 8.3 Recurring work: `schedule_work`, `list_schedules`, `stop_schedule`
 
+**Waiting on Vornik (§8.9 item 4); do not build from this section yet.** Two parts are superseded
+by §8.10: "What runs" (the key cannot reach the work key's workflows) and the `run` event in "A
+run's result" (a schedule pushes its own runs).
+
 The model never writes a workflow. `schedule_work` takes the same `request` as `start_work`,
 plus `when` in words. The integration builds the definition from a fixed template:
 
@@ -615,6 +619,11 @@ local date and time the model writes, not words.
   and no recurrence. Recurring work never uses it.
 
 ### 8.5 Events from Vornik: one subscription
+
+**After schedules (§8.9 item 5), and superseded in two parts by §8.10.** `run` is no longer
+needed in `kinds`. The credential paste below has no path today: Vornik refuses to ask for a
+credential that only a subscription names. The subscription waits for that to change in Vornik
+(EaseIT-cz/vornik-enterprise#1154); it is not built without a bearer.
 
 - At setup the integration calls `subscribe {url, credential, kinds: [run, approval]}`. The URL is the entry's webhook (§6.6 rules).
 - **The bearer token:** Vornik refuses a token value. It takes a credential **name**, whose value
@@ -661,9 +670,10 @@ local date and time the model writes, not words.
 
 1. **One-off:** the integration's own timer (§8.4), not a Vornik feature.
 2. **`schedules_max`:** 5 per entry.
-3. **The credential paste** (§8.5) once per entry, on the phone, is acceptable.
+3. **The credential paste** (§8.5) once per entry, on the phone, is acceptable. Vornik does not
+   offer it yet (§8.10).
 4. **Events from Vornik on the bus** (`action`, `connection`, `inbox`): later. The subscription
-   starts with `run` and `approval`.
+   starts with `approval`; `run` was dropped, because a schedule pushes its own runs (§8.10).
 
 ### 8.9 Order of work
 
@@ -674,12 +684,18 @@ local date and time the model writes, not words.
    run the household's existing broker workflows, which an agent-admin key cannot reach
    (§8.10). Asked upstream: a broker key proposing a phone-approved schedule for a workflow it
    may delegate (EaseIT-cz/vornik-enterprise#1155). No integration-side recurring timer.
-5. The subscription (§8.5): after schedules, with `action`, `connection` and `inbox`.
+5. The subscription (§8.5): after schedules, with `approval`, `action`, `connection` and `inbox`.
+   It also waits on Vornik, for its credential (EaseIT-cz/vornik-enterprise#1154).
+
+**Before either uses an agent-admin key,** setup must recognise one by `define_workflow`, and do
+so before it tests for a work key (§2, §8.10). A test that fails on 0.3.6 comes first.
 
 ### 8.10 The agent-admin key, probed (2026-12-17)
 
 A real agent-admin key (namespace `homeassistant`, client kind `homeassistant`, daemon
-2026.12.3-156) was probed with `tools/list` and two reads. What it showed, against §8.2 to §8.5:
+2026.12.3-156) was probed with `tools/list` and two reads. Nothing was created. The statements
+below come from the tools' own descriptions and those two answers, except where one says it was
+read in source. What they show, against §8.2 to §8.5:
 
 - **The key:** 30 tools, among them `define_workflow`, `show_workflow`, `remove`,
   `list_my_setup`, `request_credential`, `subscribe`, `unsubscribe`, `delegate`, `result`,
@@ -713,7 +729,6 @@ A real agent-admin key (namespace `homeassistant`, client kind `homeassistant`, 
 - **A private push address** must be in the home project's `companion_push.allowed_cidrs`, and
   no agent-admin tool sets that list. Home Assistant's external URL, which stage 2 already uses,
   needs nothing.
-
 - **A schedule cannot run the work key's workflows.** The key "touches nothing outside namespace
   `homeassistant`". Its projects' roles get workspace built-ins only (`current_time`,
   `file_*`, `grep`, `document_render`, `query_api` once an API is approved): no web access.
@@ -740,7 +755,9 @@ ships it.
 | an OAuth redirect preset for Home Assistant | easier OAuth sign-in |
 | narrow OAuth keys to the tools their scopes need | OAuth keys without the extra tools |
 | input-required push, answering a waiting task, scheduled-run pushes (shipped 2026.12.4; `reply` not for broker tasks) | `answer_work` (#9); stage 3 (#12) |
-| event subscriptions (shipped 2026.12.4, agent-admin keys only) | stage 3 (#12), §8.5 |
+| event subscriptions (shipped 2026.12.4, agent-admin keys only) | stage 3 (#12), §8.5; not needed for scheduled runs (§8.10) |
+| a broker key proposing a phone-approved schedule for a workflow it may delegate (EaseIT-cz/vornik-enterprise#1155) | recurring schedules (§8.3) |
+| `request_credential` accepting the credential a subscription names (EaseIT-cz/vornik-enterprise#1154) | the subscription (§8.5) |
 | a one-off run at a given time for an agent-admin key | stage 3 could drop the integration's timer (§8.4) |
 | a subscription credential the integration can set without a phone paste | stage 3 setup (§8.5) |
 
