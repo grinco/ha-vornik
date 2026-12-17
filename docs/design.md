@@ -667,11 +667,47 @@ local date and time the model writes, not words.
 
 ### 8.9 Order of work
 
-1. Probe a real agent-admin key: `describe_installation`, the `define_workflow`,
-   `request_credential` and removal arguments. Amend this section.
+1. Probe a real agent-admin key: **done**, §8.10.
 2. `vornik.start_work` action (§8.6): **done**, #31 (§6.8).
 3. One-off `at` (§8.4): **done**, #32 (§6.9).
 4. The subscription (§8.5), then recurring schedules (§8.3).
+
+### 8.10 The agent-admin key, probed (2026-12-17)
+
+A real agent-admin key (namespace `homeassistant`, client kind `homeassistant`, daemon
+2026.12.4) was probed with `tools/list` and two reads. What it showed, against §8.2 to §8.5:
+
+- **The key:** 30 tools, among them `define_workflow`, `show_workflow`, `remove`,
+  `list_my_setup`, `request_credential`, `subscribe`, `unsubscribe`, `delegate`, `result`,
+  `status` and `list`. `whoami` answers `{project_id: "homeassistant--home", broker: true,
+  client_kind}`, so the stage 1 setup check (`list_tools` + `whoami`) accepts it. The
+  namespace starts with one home project and a budget of 2 USD a month (ceiling 10).
+- **A schedule is part of a workflow:** `define_workflow` takes `schedule {cron, timezone,
+  inputs, notify?}`. Cron has 5 fields and runs at most hourly. The phone approves the
+  schedule, its time zone, its inputs and any change. There is no separate schedule object.
+  `remove {kind: workflow}` stops it.
+- **A schedule pushes its own runs:** `schedule.notify {url, credential?}` POSTs each run's id
+  and state when it ends, needs input or waits for an approval, and names the workflow, like
+  `delegate`'s `notify`. **This replaces §8.3's "run events from the subscription".** A
+  scheduled run reaches Home Assistant by the same kind of push as stage 2 work. Run ids are
+  also in `list_my_setup` (`recent_runs`).
+- **`subscribe {url, kinds, credential?}`:** kinds `approval`, `action`, `run`, `inbox`,
+  `credential` and `connection`. Body `{event_id, kind, state, subject_id, project_id?}` holds ids
+  and closed states only. Delivery is at least once and in order; `gap` with `events_lost`
+  after 7 days offline. A new URL or credential is approved on the phone; changing only `kinds`
+  applies at once. Every `define_workflow`, `remove` and `request_credential` answer carries a
+  `request_id`, the `subject_id` of the matching `approval` event.
+- **The bearer is optional, and §8.5's paste is harder than written:** `credential` names a
+  namespace credential, but `request_credential` asks only for a credential that a server of a
+  project already names ("add the server first"). A bare secret for a webhook bearer has no
+  documented path. Without a credential, pushes carry no bearer.
+- **A private push address** must be in the home project's `companion_push.allowed_cidrs`, and
+  no agent-admin tool sets that list. Home Assistant's external URL, which stage 2 already uses,
+  needs nothing.
+
+**Consequence for the order of work (§8.9):** results of scheduled runs need no subscription.
+The subscription's remaining use is `approval`: telling the asker at once that a schedule was
+approved or refused, instead of at the next hourly `list_my_setup` read.
 
 ## 9. Vornik dependencies
 
