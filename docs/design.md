@@ -49,10 +49,11 @@ The address may be given as a bare host; the integration completes it to the com
 
 **On setup** the integration reads `tools/list` and calls `whoami`, then sorts the key:
 
-- **An agent-admin key** (stage 3) is **not recognised yet: 0.3.6 sorts it as a work key.** When
-  stage 3 is built, setup tests for it first, by `define_workflow` in `tools/list`. With its
-  option on (§8.2) it registers only the schedules API, never the work API. With it off it
-  registers no API and raises no repair issue, as a work key does.
+- **An agent-admin key is not recognised yet.** 0.3.6 sorts it as a work key, so with stage 2 on
+  it registers the work API (§8.10). Do not add one to Home Assistant until setup recognises it.
+  **Planned for stage 3, not built:** setup tests for it first, by `define_workflow` in
+  `tools/list`. With its option on (§8.2) it then registers only the schedules API, never the
+  work API; with the option off it registers no API and raises no repair issue.
 - **A work key** is offered `delegate`, `status`, `result` and `catalog`, and not `recall`. Its
   entry raises no repair issue. It registers the work API when stage 2 is on.
 - **A memory key** is offered `recall` and `remember`, and `whoami` names the expected project.
@@ -552,7 +553,8 @@ agent-admin key was probed the same day (§8.10), and what is left of this stage
 (§8.9).
 
 **§8.2, §8.3 and §8.5 are the draft from before the probe, kept for reference. Nothing is built
-from them.** When Vornik ships EaseIT-cz/vornik-enterprise#1155 and #1154 (§8.9, items 4 and 5), they are designed again as a whole and
+from them.** When Vornik ships EaseIT-cz/vornik-enterprise#1155 and
+EaseIT-cz/vornik-enterprise#1154 (§8.9, items 4 and 5), they are designed again as a whole and
 reviewed again, starting from what §8.10 found. Still to be decided then: which key and entry
 propose a schedule, which webhook receives a scheduled run's push and with what bearer (the stage
 2 webhook drops a push without one, §6.6), how a lost push is recovered, and when each state of
@@ -584,7 +586,8 @@ connection failing) come the other way: §8.5.
 - **Delivery reuses stage 2:** the same options (phones, night entity, devices, phone-only) and
   the same delivery ladder and night hold (§6.5). The schedule entry links a work entry for
   its phones and night entity, so they are set once. The push address is the exception: it must
-  be Home Assistant's external URL, never `internal` (§6.6, §8.10). Its bearer is undecided (§8).
+  be Home Assistant's external URL, never `internal` (§6.6, §8.10). Its
+  bearer is undecided (§8.3, §8.10).
 
 ### 8.3 Recurring work: `schedule_work`, `list_schedules`, `stop_schedule`
 
@@ -596,7 +599,7 @@ EaseIT-cz/vornik-enterprise#1155 has shipped.
 The model never writes a workflow. `schedule_work` takes the same `request` as `start_work`,
 plus `when` in words. The integration builds the definition from a fixed template:
 
-- **What runs:** a copy of one workflow the work key's `catalog` offers (the same choice as
+- **What runs** (not possible, §8.10)**:** a copy of one workflow the work key's `catalog` offers (the same choice as
   `start_work`, writing workflows excluded), with the request as its fixed `inputs`.
 - **When:** the integration turns `when` into a 5-field cron and Home Assistant's IANA time
   zone. A phrase it cannot turn into cron, more often than hourly, or one-off, is refused with
@@ -724,7 +727,7 @@ from the tools' own descriptions and those answers, except four, which were read
 source and not observed:
 
 1. the body of a scheduled run's push;
-2. removing a workflow applies at once, without an approval;
+2. removing a workflow applies at once, without an approval (used in §8.3);
 3. a change that applies at once has no `request_id`;
 4. `request_credential` refuses a name that only a subscription uses.
 
@@ -745,9 +748,11 @@ What the probe shows, against §8.2 to §8.5:
   `remove {kind: workflow}` stops it.
 - **A schedule pushes its own runs:** `schedule.notify {url, credential?}` POSTs each run's id
   and state when it ends, needs input or waits for an approval, like `delegate`'s
-  `notify`. The body is `{task_id, state, checkpoint_id?, schedule}`, and `schedule` is the
+  `notify`. The body (read in source, not observed) is
+  `{task_id, state, checkpoint_id?, schedule}`, and `schedule` is the
   **workflow id**, so a run finds its entry in the schedule map (§8.3) by workflow id.
-  **This replaces the subscription's `run` events.** A scheduled run reaches Home Assistant by the same kind of push as stage 2 work. Run ids are
+  **This replaces the subscription's `run` events.** A scheduled run reaches Home
+  Assistant by the same kind of push as stage 2 work. Run ids are
   also in `list_my_setup` (`recent_runs`).
 - **`subscribe {url, kinds, credential?}`:** kinds `approval`, `action`, `run`, `inbox`,
   `credential` and `connection`. Body `{event_id, kind, state, subject_id, project_id?}` holds ids
