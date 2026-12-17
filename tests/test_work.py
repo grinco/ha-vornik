@@ -665,11 +665,18 @@ async def _asked(hass, house, client, entry, fake, expects_reply=True, speech=QU
 
 
 def test_the_feature_flag_value_matches_home_assistant() -> None:
-    from homeassistant.components.assist_satellite import AssistSatelliteEntityFeature
+    # Read from the source: importing assist_satellite pulls in tts and its optional dependencies.
+    import ast
+    import importlib.util
+    import pathlib
 
     from custom_components.vornik.work_manager import START_CONVERSATION
 
-    assert START_CONVERSATION == int(AssistSatelliteEntityFeature.START_CONVERSATION)
+    spec = importlib.util.find_spec("homeassistant.components.assist_satellite")
+    tree = ast.parse((pathlib.Path(spec.submodule_search_locations[0]) / "const.py").read_text())
+    [cls] = [n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "AssistSatelliteEntityFeature"]
+    [value] = [n.value.value for n in cls.body if isinstance(n, ast.Assign) and n.targets[0].id == "START_CONVERSATION"]
+    assert START_CONVERSATION == value
 
 
 async def test_a_result_that_asks_is_announced_then_the_microphone_opens(hass: HomeAssistant, house, hass_client_no_auth) -> None:
