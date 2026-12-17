@@ -99,3 +99,13 @@ async def test_an_unconfirmed_start_counts_as_started(hass: HomeAssistant, house
     fake.fail_on["delegate"] = VornikError("reset")
     out = await _act(hass, request="check the pharmacy")
     assert out["started"] is True and out["result"].startswith("I couldn't confirm")
+
+
+async def test_a_satellite_with_no_area_sends_to_the_phones(hass: HomeAssistant, house) -> None:
+    from homeassistant.helpers import device_registry as dr
+
+    dr.async_get(hass).async_update_device(hass.data["_test_devices"]["sat"], area_id=None)
+    entry = await setup_entry(hass, FakeWork(), options=OPTIONS)
+    assert (await _act(hass, request="check the weather", satellite=SAT))["started"] is True
+    [e] = _mgr(entry).entries.values()
+    assert e.deliver == "phone" and e.satellite is None and e.area is None

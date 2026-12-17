@@ -471,8 +471,12 @@ schedule.
 - **The same path as the voice tool:** the usable workflows, the default workflow, the
   day's bound, the task map, `notify`, and every refusal text. The result is delivered by
   the same ladder and night hold (§6.5), and a phone-only workflow is never spoken.
-- **The device list does not apply:** it keeps work away from voice devices, and an
-  automation is the household's own. The satellite named is only where the result goes.
+- **The device list does not apply:** it keeps work away from voice devices, which anyone in
+  the room can speak to. An automation is written by a Home Assistant administrator, and what it
+  passes is that administrator's choice. A template that copies outside text into `request` (a
+  doorbell transcript, a notification) hands that text to Vornik as work, so don't write one.
+  Results stay untrusted text either way (§6.7). The satellite named is only where the result
+  goes; one with no area, on its entity or its device, sends the result to the phones.
 - **The response** (`SupportsResponse.OPTIONAL`): `{started: bool, result: <the tool's answer>}`.
   An unconfirmed start (the `delegate` answer was lost) counts as started, since a task may
   exist and must not be started twice.

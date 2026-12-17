@@ -20,6 +20,7 @@ import tempfile
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 C = "custom_components/vornik/"
 MUTANTS = [
+    ("action: satellite kept without an area", C + "work_manager.py", "where=(area, satellite if area else None))", "where=(area, satellite))"),
     ("action: device list applies", C + "work_manager.py", "        if where is None and not self._device_allowed(device_id):", "        if not self._device_allowed(device_id):"),
     ("action: satellite ignored", C + "work_manager.py", "where=(area, satellite if area else None))", "where=(None, None))"),
     ("action: device area not read", C + "work_manager.py", "                    area = dev.area_id if dev else None\n", "                    area = None\n"),
