@@ -543,9 +543,9 @@ The rule is **a failing test first**, then the change:
 ## 8. Stage 3: scheduled and event-driven work (designed, 2026-12-17; not built)
 
 Designed for #12, with the operator's decisions in §8.8. Nothing here is built. It rests on Vornik 2026.12.4 as documented at
-docs.vornik.io on 2026-12-17, and on a live 2026.12.3-156 daemon. Statements marked
-**(undocumented)** must be checked against `describe_installation` on a real agent-admin key
-before anything is built.
+docs.vornik.io on 2026-12-17, and on a live 2026.12.3-156 daemon. A real
+agent-admin key was probed the same day (§8.10), and what is left of this stage waits on Vornik
+(§8.9).
 
 ### 8.1 Three kinds of "later", three owners
 
@@ -559,6 +559,9 @@ Events that happen **in Vornik** (an approval waiting, a write proposed, an inbo
 connection failing) come the other way: §8.5.
 
 ### 8.2 The key and the entry
+
+**Waiting on Vornik, as §8.3 and §8.5 are (§8.9 items 4 and 5).** Do not add such a key yet
+(§8.10).
 
 - **A third kind of entry:** an agent-admin key (`vornikctl agent connect generic --print`),
   recognised by the agent-admin tools (`define_workflow`, `subscribe`, `list_my_setup`). It
@@ -575,7 +578,9 @@ connection failing) come the other way: §8.5.
 
 **Waiting on Vornik (§8.9 item 4); do not build from this section yet.** Two parts are superseded
 by §8.10: "What runs" (the key cannot reach the work key's workflows) and the `run` event in "A
-run's result" (a schedule pushes its own runs).
+run's result" (a schedule pushes its own runs). What Home Assistant does with that push (which
+entry receives it, how a run finds its schedule, and its bearer) is undecided, and is designed
+once EaseIT-cz/vornik-enterprise#1155 has shipped.
 
 The model never writes a workflow. `schedule_work` takes the same `request` as `start_work`,
 plus `when` in words. The integration builds the definition from a fixed template:
@@ -590,8 +595,8 @@ plus `when` in words. The integration builds the definition from a fixed templat
 - **Vornik then asks the operator's phone,** showing the schedule in words with its time zone
   and inputs. The tool answers "Asked: <label> every <words>. It starts once you approve it on
   your phone." It never says "Scheduled" before the approval event (§8.5).
-- **Changing a schedule is a new approval** (Vornik). `stop_schedule` removes it.
-  **(undocumented)** How removal works, and whether it needs an approval.
+- **Changing a schedule is a new approval** (Vornik). `stop_schedule` removes it
+  with `remove {kind: workflow}`, which applies at once, without an approval (§8.10).
 - **The integration keeps a schedule map,** like the task map: workflow id, label, words,
   cron, route, state (`asked`, `active`, `rejected`, `stopped`). Vornik is authoritative.
   `list_my_setup` is read at start-up and every hour, and the map follows it.
@@ -620,17 +625,18 @@ local date and time the model writes, not words.
 
 ### 8.5 Events from Vornik: one subscription
 
-**After schedules (§8.9 item 5), and superseded in two parts by §8.10.** `run` is no longer
-needed in `kinds`. The credential paste below has no path today: Vornik refuses to ask for a
-credential that only a subscription names. The subscription waits for that to change in Vornik
-(EaseIT-cz/vornik-enterprise#1154); it is not built without a bearer.
+**After schedules (§8.9 item 5), and superseded in two parts by §8.10.** `run` is dropped from
+`kinds`, which starts as `[approval]` (§8.8 item 4). The credential paste below has no path
+today: Vornik refuses to ask for a credential that only a subscription names. The subscription
+waits for that to change in Vornik (EaseIT-cz/vornik-enterprise#1154); it is not built without
+a bearer.
 
 - At setup the integration calls `subscribe {url, credential, kinds: [run, approval]}`. The URL is the entry's webhook (§6.6 rules).
 - **The bearer token:** Vornik refuses a token value. It takes a credential **name**, whose value
   the operator enters on the paired phone (`request_credential`). Setup therefore shows the
   generated token once, in a Home Assistant repair issue, and asks the operator to paste it
   when the phone asks for the credential. Nothing arrives until Vornik's approval of the
-  subscription. **(undocumented)** `request_credential`'s arguments.
+  subscription. `request_credential` takes `{project, name, purpose, kind}`.
 - **Payload:** `{event_id, kind, state, subject_id, project_id?}`. Deduplicated by `event_id`;
   at least once and in order. A `gap` event (`events_lost`) triggers a full `list_my_setup`
   and `list` read.
@@ -680,22 +686,26 @@ credential that only a subscription names. The subscription waits for that to ch
 1. Probe a real agent-admin key: **done**, §8.10.
 2. `vornik.start_work` action (§8.6): **done**, #31 (§6.8).
 3. One-off `at` (§8.4): **done**, #32 (§6.9).
-4. Recurring schedules (§8.3): **waiting on Vornik** (operator, 2026-12-17). A schedule must
-   run the household's existing broker workflows, which an agent-admin key cannot reach
-   (§8.10). Asked upstream: a broker key proposing a phone-approved schedule for a workflow it
-   may delegate (EaseIT-cz/vornik-enterprise#1155). No integration-side recurring timer.
-5. The subscription (§8.5): after schedules, with `approval`, `action`, `connection` and `inbox`.
+4. Recurring schedules (§8.3): **waiting on Vornik** (operator, 2026-12-17). The operator
+   wants a schedule to run the household's existing broker workflows, and an agent-admin key
+   cannot reach them (§8.10). Asked upstream: a broker key proposing a phone-approved schedule
+   for a workflow it may delegate (EaseIT-cz/vornik-enterprise#1155). No integration-side
+   recurring timer.
+5. The subscription (§8.5): after schedules, starting with `approval`; `action`,
+   `connection` and `inbox` follow (§8.8 item 4).
    It also waits on Vornik, for its credential (EaseIT-cz/vornik-enterprise#1154).
 
-**Before either uses an agent-admin key,** setup must recognise one by `define_workflow`, and do
-so before it tests for a work key (§2, §8.10). A test that fails on 0.3.6 comes first.
+**Before item 4 or 5 uses an agent-admin key,** setup must recognise one: `define_workflow` is
+present in `tools/list`. It checks that before it tests for a work key (§2, §8.10), and calls
+nothing that writes. A test that fails on 0.3.6 comes first.
 
 ### 8.10 The agent-admin key, probed (2026-12-17)
 
 A real agent-admin key (namespace `homeassistant`, client kind `homeassistant`, daemon
 2026.12.3-156) was probed with `tools/list` and two reads. Nothing was created. The statements
-below come from the tools' own descriptions and those two answers, except where one says it was
-read in source. What they show, against §8.2 to §8.5:
+below come from the tools' own descriptions and those two answers, except two read in Vornik's
+source and not observed: removing a workflow applies at once, without an approval; and a change
+that applies at once has no `request_id`. What they show, against §8.2 to §8.5:
 
 - **The key:** 30 tools, among them `define_workflow`, `show_workflow`, `remove`,
   `list_my_setup`, `request_credential`, `subscribe`, `unsubscribe`, `delegate`, `result`,
@@ -721,7 +731,7 @@ read in source. What they show, against §8.2 to §8.5:
   after 7 days offline. A new URL or credential is approved on the phone; changing only `kinds`
   applies at once. An answer of `awaiting_approval` carries a `request_id`, the
   `subject_id` of the matching `approval` event. A change that applies at once has none;
-  removing a workflow is one (read in Vornik's source, not observed).
+  removing a workflow is one.
 - **The bearer is optional, and §8.5's paste is harder than written:** `credential` names a
   namespace credential, but `request_credential` asks only for a credential that a server of a
   project already names ("add the server first"). A bare secret for a webhook bearer has no
