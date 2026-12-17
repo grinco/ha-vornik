@@ -487,6 +487,39 @@ schedule.
 - Registered once in `async_setup`, as Home Assistant expects for integration actions, and
   described in `services.yaml`.
 
+### 6.9 One-off work at a later time (2026-12-17, stage 3 step 3)
+
+"Check the pharmacy hours tomorrow at eight." The integration keeps its own timer for one run.
+This is the narrow exception to "Vornik owns the cadence" (stage 3, §8.4 in #30): one run, at
+most 7 days ahead, never recurring.
+
+- **`start_work` gains `at`:** a local date and time in ISO 8601 (`2026-12-18T08:00`), which the
+  model writes. Home Assistant's prompt already gives it the current date and time. Without an
+  offset the household's time zone applies; an offset is taken as given. It must lie
+  **2 minutes to 7 days ahead**; anything else, including words, answers "Not started:".
+  (The stage 3 draft said words resolved by the integration; parsing words is the fragile part,
+  and the model already does it.)
+- **Checked when asked:** the device list, the request, the workflow and its inputs, as for an
+  immediate start. At most **5** one-offs wait per entry.
+- **Saved as `scheduled`** in the task map with `due` and the request's words, so a restart keeps
+  it. Vornik is not called and the day's count is not taken.
+- **At `due`** (the minute timer): the workflow is checked again, the push address is resolved,
+  and the day's bound of *that* day is applied. Then the entry becomes `pending`, is counted,
+  `started` is set to now (so the six-hour clock starts then), the words are dropped, and
+  `delegate` is called exactly as for an immediate start. From there it is ordinary work: the push,
+  mode L, delivery and the night hold.
+- **Late:** found more than **1 hour** after `due` (Home Assistant was down), it is not started.
+- **Not started at its time** (late, workflow gone, no push address, the day's bound): the
+  entry becomes `missed`, which is final, and the phones are told once. A push address Vornik
+  refuses removes the entry and gives the count back, as for an immediate start, and the phones
+  are told. A naive time that occurs twice when the clocks go back means the first occurrence. The
+  model never sees this text; it is the integration's own.
+- **`cancel_work`** cancels a `scheduled` entry without calling Vornik. Cancel and start take the
+  same lock, so one wins: a cancel that loses finds the entry `pending`.
+- `work_status` says "scheduled for Tuesday 15 December at 20:00" or "not started";
+  `work_result` and `send_to_phone` say the same instead of "not confirmed".
+- The action (§6.8) has no `at`: an automation picks its own time.
+
 ## 7. Testing
 
 The rule is **a failing test first**, then the change:

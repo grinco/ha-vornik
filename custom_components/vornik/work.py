@@ -30,12 +30,18 @@ MORNING = time(9, 0)  # local wall-clock hour a held result goes to the phones; 
 NOON = time(12, 0)  # a hold that begins before this is released at 09:00 the same day; see release_at
 ASK_WINDOW = 10 * 60.0  # #5: answer_result takes an answer this long after the question
 ANSWER_MAX = 500
+AT_MIN = 2 * 60.0  # §6.9: a one-off starts at least this far ahead...
+AT_MAX = 7 * 24 * 3600.0  # ...and at most this far
+LATE_MAX = 3600.0  # a one-off found this late (Home Assistant was down) is dropped, and the phones told
+SCHEDULED_MAX = 5  # one-offs waiting to start, per entry
 FRESH = 15 * 60.0  # a task that finishes within this many seconds of `started` (the request) is not held (operator, 2026-12-14)
 
 # Every state an entry can hold (design §7's table, rev 46's `waiting`).
 PENDING, RUNNING, WAITING, HELD = "pending", "running", "waiting", "held"
 DELIVERED, UNDELIVERED, UNCONFIRMED = "delivered", "undelivered", "unconfirmed"
 CANCELLED = "cancelled"  # cancelled by the person (#22); final, never delivered
+SCHEDULED = "scheduled"  # §6.9: a one-off waiting for its time; Vornik has not been called
+MISSED = "missed"  # §6.9: a one-off that could not start at its time; final, the phones were told
 OPEN = (RUNNING, WAITING, HELD)
 
 _END = {"COMPLETED", "FAILED", "CANCELLED", "CANCELED", "CLOSED"}
@@ -74,6 +80,8 @@ class Entry:
     phones_failed: list[str] = field(default_factory=list)  # phones the last send missed while another got it (#11)
     question: str | None = None  # #5: the spoken result that asked; never given to a model
     asked_at: float | None = None  # #5: when the microphone was opened for the answer
+    due: float | None = None  # §6.9: when a scheduled one-off starts
+    request: str | None = None  # §6.9: its words, kept only until they are sent
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -90,6 +98,21 @@ def clean_request(value: Any) -> str | None:
         return None
     text = value.strip()
     return text if 0 < len(text) <= REQUEST_MAX else None
+
+
+def due_from(value: Any, now: datetime) -> float | None:
+    """§6.9: an ISO 8601 date and time, AT_MIN to AT_MAX after `now` (aware), as epoch seconds.
+    Without an offset it is read in now's time zone (the household's)."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        at = datetime.fromisoformat(value.strip())
+    except ValueError:
+        return None
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=now.tzinfo)
+    ahead = (at - now).total_seconds()
+    return at.timestamp() if AT_MIN <= ahead <= AT_MAX else None
 
 
 def label_of(request: str) -> str:
@@ -109,7 +132,7 @@ def phone_name(service: str) -> str:
 
 def is_final(entry: Entry, now: float) -> bool:
     """No further transition: delivered, undelivered, cancelled, or unconfirmed at 24 h."""
-    if entry.state in (DELIVERED, UNDELIVERED, CANCELLED):
+    if entry.state in (DELIVERED, UNDELIVERED, CANCELLED, MISSED):
         return True
     return entry.state == UNCONFIRMED and now - entry.started >= UNCONFIRMED_FINAL
 
