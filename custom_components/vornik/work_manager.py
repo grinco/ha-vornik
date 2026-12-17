@@ -76,11 +76,22 @@ MSG_PUSH_REFUSED = (
 # (VornikToolError), never for a network or proxy error. If Vornik ever moved that check after
 # creating the task, these refusals would leave a task with no entry.
 REFUSED_BEFORE_CREATE = "NOTIFY_REJECTED:"
+MSG_BAD_TIME = "give the time as a date and time between two minutes and seven days from now."
+MSG_TOO_MANY = f"{work.SCHEDULED_MAX} pieces of work are already waiting for their time."
+SCHEDULED_AS = "Scheduled: "
 MSG_UNCONFIRMED = "I couldn't confirm the work started. I'll tell you if it does."
 
 
 def _now() -> float:
     return dt_util.utcnow().timestamp()
+
+
+def _when(ts: float | None) -> str:
+    """A one-off's time, as said: "Tuesday 15 December at 20:00"."""
+    if ts is None:
+        return "later"
+    t = dt_util.as_local(dt_util.utc_from_timestamp(ts))
+    return f"{t:%A} {t.day} {t:%B} at {t:%H:%M}"
 
 
 class WorkManager:
@@ -207,15 +218,16 @@ class WorkManager:
         _LOGGER.info("work: not started by an action: %s", answer)
         return False, NOT_STARTED + answer
 
-    async def async_start_work(self, request: Any, workflow: Any, device_id: str | None, label: str | None = None) -> str:
-        answer = await self._start_work(request, workflow, device_id, label)
+    async def async_start_work(self, request: Any, workflow: Any, device_id: str | None, label: str | None = None,
+                               at: Any = None) -> str:
+        answer = await self._start_work(request, workflow, device_id, label, at=at)
         if isinstance(answer, _MaybeStarted):
             return str(answer)
         _LOGGER.info("work: not started: %s", answer)
         return NOT_STARTED + answer
 
     async def _start_work(self, request: Any, workflow: Any, device_id: str | None, label: str | None = None,
-                          where: tuple[str | None, str | None] | None = None) -> str:
+                          where: tuple[str | None, str | None] | None = None, at: Any = None) -> str:
         if where is None and not self._device_allowed(device_id):
             return MSG_NOT_HERE
         text = work.clean_request(request)
@@ -232,6 +244,37 @@ class WorkManager:
             return "Which workflow? " + ", ".join(usable) + "."
         if wid not in usable:
             return f"I can't start {wid}. I can start: " + ", ".join(usable) + "."
+        args = self._args_for(wid, text)
+        if isinstance(args, str):
+            return args
+        if at is not None:
+            return await self._schedule(text, wid, at, device_id, where, label)
+        url = self._push_url()
+        if url is None:
+            side = "external" if self._external else "internal"
+            return f"I can't start work: Home Assistant has no {side} address for Vornik to answer."
+        async with self._lock:
+            today = dt_util.now().date().isoformat()
+            if self._day != today:
+                self._day, self._count = today, 0
+            if self._count >= int(self.opts.get(CONF_TASKS_PER_DAY, work.DAY_BOUND)):
+                return MSG_DAY_BOUND
+            area, sat = where if where is not None else self._where(device_id)
+            entry = work.Entry(
+                run_ref=secrets.token_hex(16), label=label or work.label_of(text), workflow=wid,
+                area=area, satellite=sat, deliver=self._route(area, wid),
+                started=_now(), push_token=secrets.token_hex(32),
+            )
+            self.entries[entry.run_ref] = entry
+            self._count += 1
+            await self._save()
+        return await self._delegate(entry, args, url, today)
+
+    def _route(self, area: str | None, wid: str) -> str:
+        return "room" if (area and wid not in (self.opts.get(CONF_PHONE_ONLY) or [])) else "phone"
+
+    def _args_for(self, wid: str, text: str) -> dict[str, Any] | str:
+        """delegate's arguments for this workflow, or why it can't be started by voice."""
         args: dict[str, Any] = {"workflow": wid}
         if self.broker:
             inputs = work.broker_inputs(self.catalog[wid].get("input_schema"), text)
@@ -240,34 +283,24 @@ class WorkManager:
             args["inputs"] = inputs
         else:
             args["prompt"] = text
+        return args
+
+    def _push_url(self) -> str | None:
         try:
             if self._external:
-                url = get_url(self.hass, allow_internal=False, allow_ip=False, allow_cloud=False,
-                              require_ssl=True, prefer_external=True)
-            else:
-                url = get_url(self.hass, allow_external=False, allow_cloud=False, prefer_external=False)
+                return get_url(self.hass, allow_internal=False, allow_ip=False, allow_cloud=False,
+                               require_ssl=True, prefer_external=True)
+            return get_url(self.hass, allow_external=False, allow_cloud=False, prefer_external=False)
         except NoURLAvailableError:
-            where = "external" if self._external else "internal"
-            _LOGGER.warning("No %s URL for Vornik's push; set one in Home Assistant's network settings", where)
-            return f"I can't start work: Home Assistant has no {where} address for Vornik to answer."
-        async with self._lock:
-            today = dt_util.now().date().isoformat()
-            if self._day != today:
-                self._day, self._count = today, 0
-            if self._count >= int(self.opts.get(CONF_TASKS_PER_DAY, work.DAY_BOUND)):
-                return MSG_DAY_BOUND
-            area, sat = where if where is not None else self._where(device_id)
-            phone_only = wid in (self.opts.get(CONF_PHONE_ONLY) or [])
-            entry = work.Entry(
-                run_ref=secrets.token_hex(16), label=label or work.label_of(text), workflow=wid,
-                area=area, satellite=sat, deliver="room" if (area and not phone_only) else "phone",
-                started=_now(), push_token=secrets.token_hex(32),
-            )
-            self.entries[entry.run_ref] = entry
-            self._count += 1
-            await self._save()
+            side = "external" if self._external else "internal"
+            _LOGGER.warning("No %s URL for Vornik's push; set one in Home Assistant's network settings", side)
+            return None
+
+    async def _delegate(self, entry: work.Entry, args: dict[str, Any], url: str, today: str) -> str:
+        """Call delegate for an entry already counted and saved as pending."""
         args["notify"] = {"url": f"{url}/api/webhook/{self.webhook_id}", "token": entry.push_token}
         args["task_type"] = entry.run_ref
+        wid = entry.workflow
         try:
             async with asyncio.timeout(CALL_TIMEOUT):
                 answer = await self.client.call("delegate", args)
@@ -294,8 +327,68 @@ class WorkManager:
                 entry.task_id, entry.state, entry.last_status = tid, work.RUNNING, _now()
                 await self._save()
         _LOGGER.info("work: started %s on %s", entry.run_ref[:8], wid)
-        desc = work.cut(str(self.catalog[wid].get("description") or ""), 160)
+        desc = work.cut(str(self.catalog.get(wid, {}).get("description") or ""), 160)
         return _MaybeStarted(f"{STARTED}{entry.label} ({wid}). {desc} The result comes back by itself.".strip())
+
+    # ------------------------------------------------------------ one-offs (§6.9)
+
+    async def _schedule(self, text: str, wid: str, at: Any, device_id: str | None,
+                        where: tuple[str | None, str | None] | None, label: str | None) -> str:
+        due = work.due_from(at, dt_util.now())
+        if due is None:
+            return MSG_BAD_TIME
+        async with self._lock:
+            if sum(1 for x in self.entries.values() if x.state == work.SCHEDULED) >= work.SCHEDULED_MAX:
+                return MSG_TOO_MANY
+            area, sat = where if where is not None else self._where(device_id)
+            entry = work.Entry(
+                run_ref=secrets.token_hex(16), label=label or work.label_of(text), workflow=wid,
+                area=area, satellite=sat, deliver=self._route(area, wid),
+                started=_now(), push_token=secrets.token_hex(32),
+                state=work.SCHEDULED, due=due, request=text,
+            )
+            self.entries[entry.run_ref] = entry
+            await self._save()
+        _LOGGER.info("work: scheduled %s on %s", entry.run_ref[:8], wid)
+        return _MaybeStarted(f"{SCHEDULED_AS}{entry.label} ({wid}) for {_when(due)}. The result comes back by itself.")
+
+    async def _launch(self, e: work.Entry, now: float) -> None:
+        """A one-off's time has come: count it today and delegate, or say why not."""
+        problem, args, url = None, None, None
+        today = dt_util.now().date().isoformat()
+        async with self._lock:
+            if e.state != work.SCHEDULED:
+                return
+            if now - (e.due or now) > work.LATE_MAX:
+                problem = "it was due more than an hour earlier, while Home Assistant was down"
+            elif e.workflow not in self.usable_workflows():
+                problem = f"{e.workflow} can no longer be started"
+            else:
+                built = self._args_for(e.workflow, e.request or "")
+                url = self._push_url()
+                if self._day != today:
+                    self._day, self._count = today, 0
+                if isinstance(built, str):
+                    problem = built
+                elif url is None:
+                    problem = "Home Assistant has no address for Vornik to answer"
+                elif self._count >= int(self.opts.get(CONF_TASKS_PER_DAY, work.DAY_BOUND)):
+                    problem = "that was all the work I could start that day"
+                else:
+                    args = built
+            if problem:
+                e.state, e.request = work.MISSED, None
+            else:
+                e.state, e.started, e.request = work.PENDING, now, None
+                self._count += 1
+            await self._save()  # durable before anyone is told, and before Vornik is called
+        if problem or args is None or url is None:
+            _LOGGER.info("work: one-off %s not started: %s", e.run_ref[:8], problem)
+            await self._phone(e.label, f"The {e.label} wasn't started: {problem}.")
+            return
+        answer = await self._delegate(e, args, url, today)
+        if not isinstance(answer, _MaybeStarted):
+            await self._phone(e.label, f"The {e.label} wasn't started: {answer}")
 
     # ------------------------------------------------------------ reading
 
@@ -315,6 +408,10 @@ class WorkManager:
 
     @staticmethod
     def _say_state(e: work.Entry) -> str:
+        if e.state == work.SCHEDULED:
+            return f"scheduled for {_when(e.due)}"
+        if e.state == work.MISSED:
+            return "not started"
         if e.state == work.CANCELLED:
             return "cancelled"
         if e.state == work.WAITING:
@@ -351,10 +448,21 @@ class WorkManager:
             _LOGGER.warning("Vornik result for %s failed: %s", e.label, err)
             return None
 
+    @staticmethod
+    def _unstarted(e: work.Entry) -> str | None:
+        """What to say of a one-off that has not run: still waiting, or missed (§6.9)."""
+        if e.state == work.SCHEDULED:
+            return f"The {e.label} hasn't started: it's scheduled for {_when(e.due)}."
+        if e.state == work.MISSED:
+            return f"The {e.label} wasn't started."
+        return None
+
     async def async_result_text(self, which: Any) -> str:
         e, choices = work.resolve(self._visible(), which if isinstance(which, str) else None, _now())
         if e is None:
             return self._choices(choices)
+        if (unstarted := self._unstarted(e)) is not None:
+            return unstarted
         if not e.task_id:
             return f"The {e.label} isn't confirmed yet."
         res = await self._read_result(e)
@@ -378,6 +486,15 @@ class WorkManager:
             return self._choices(choices)
         if e.state == work.CANCELLED:
             return f"The {e.label} is already cancelled."
+        if e.state == work.SCHEDULED:
+            async with self._lock:  # _launch moves it on under the same lock
+                if e.state == work.SCHEDULED:
+                    e.state, e.request = work.CANCELLED, None
+                    await self._save()
+                    _LOGGER.info("work: one-off %s cancelled before its time", e.run_ref[:8])
+                    return f"Cancelled the {e.label}; it hadn't started."
+        if e.state == work.MISSED:
+            return f"The {e.label} wasn't started."
         if e.state in (work.PENDING, work.UNCONFIRMED) or not e.task_id:
             return f"{NOT_CANCELLED}the {e.label} isn't confirmed yet."
         if e.state not in (work.RUNNING, work.WAITING):
@@ -425,6 +542,8 @@ class WorkManager:
         e, choices = work.resolve(self._visible(), which if isinstance(which, str) else None, _now())
         if e is None:
             return self._choices(choices)
+        if (unstarted := self._unstarted(e)) is not None:
+            return unstarted
         if not e.task_id:
             return f"The {e.label} isn't confirmed yet."
         res = await self._read_result(e)
@@ -788,6 +907,14 @@ class WorkManager:
         if now - e.started >= work.DROP:
             del self.entries[ref]
             await self._save()
+            return
+        if e.state == work.SCHEDULED:
+            if e.due is not None and now >= e.due:
+                self._busy.add(e.run_ref)
+                try:
+                    await self._launch(e, now)
+                finally:
+                    self._busy.discard(e.run_ref)
             return
         age = now - e.started
         if (self.can_list and not e.task_id and e.state in (work.PENDING, work.UNCONFIRMED)

@@ -44,13 +44,18 @@ class StartWorkTool(_WorkTool):
         }
         if names:
             schema[probatio.Optional("workflow", description="only if the speaker named one")] = probatio.In(names)
+        schema[probatio.Optional(
+            "at", description="only to start it later: local date and time, ISO 8601 (2026-12-18T08:00), "
+            "2 minutes to 7 days ahead"
+        )] = str
         self.parameters = probatio.Schema(schema)
 
     async def async_call(
         self, hass: HomeAssistant, tool_input: llm.ToolInput, llm_context: llm.LLMContext
     ) -> llm.ToolResult:
         args = tool_input.tool_args
-        answer = await self._m.async_start_work(args.get("request"), args.get("workflow"), self._device)
+        answer = await self._m.async_start_work(args.get("request"), args.get("workflow"), self._device,
+                                                at=args.get("at"))
         return llm.ToolResult(data={"result": answer})
 
 
