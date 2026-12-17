@@ -26,6 +26,7 @@ from .const import (
     CONF_PHONE_ONLY,
     CONF_PHONES,
     CONF_PUSH_URL,
+    CONF_RESULTS_MAY_ASK,
     CONF_TASKS_PER_DAY,
     CONF_TOKEN_URL,
     CONF_URL,
@@ -217,6 +218,7 @@ class VornikOptionsFlow(OptionsFlow):
                 options=[selector.SelectOptionDict(value=w, label=w) for w in workflows],
                 mode=selector.SelectSelectorMode.DROPDOWN,
             )),
+            probatio.Optional(CONF_RESULTS_MAY_ASK, default=current.get(CONF_RESULTS_MAY_ASK, False)): bool,
             probatio.Optional(CONF_PUSH_URL, default=current.get(CONF_PUSH_URL, PUSH_INTERNAL)): selector.SelectSelector(
                 selector.SelectSelectorConfig(
                     options=[PUSH_INTERNAL, PUSH_EXTERNAL], translation_key=CONF_PUSH_URL,

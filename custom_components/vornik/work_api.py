@@ -9,7 +9,7 @@ import probatio
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import llm
 
-from .const import DOMAIN
+from .const import CONF_RESULTS_MAY_ASK, DOMAIN
 from .work_manager import WorkManager
 
 API_NAME = "Vornik work"
@@ -104,6 +104,19 @@ class CancelWorkTool(_WorkTool):
         return llm.ToolResult(data={"result": await self._m.async_cancel(tool_input.tool_args.get("which"), self._device)})
 
 
+class AnswerResultTool(_WorkTool):
+    name = "answer_result"
+    description = "Pass the person's answer to a work result that just asked them a question."
+    parameters = probatio.Schema(
+        {probatio.Required("answer", description="their answer, in their own words"): str}
+    )
+
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: llm.ToolInput, llm_context: llm.LLMContext
+    ) -> llm.ToolResult:
+        return llm.ToolResult(data={"result": await self._m.async_answer(tool_input.tool_args.get("answer"), self._device)})
+
+
 class VornikWorkAPI(llm.API):
     """start_work, work_status, work_result, send_result_to_phone and cancel_work over a work key."""
 
@@ -121,5 +134,6 @@ class VornikWorkAPI(llm.API):
                 tool(self._m, llm_context.device_id)
                 for tool in (StartWorkTool, WorkStatusTool, WorkResultTool, SendResultTool)
                 + ((CancelWorkTool,) if self._can_cancel else ())
+                + ((AnswerResultTool,) if self._m.opts.get(CONF_RESULTS_MAY_ASK) else ())
             ],
         )

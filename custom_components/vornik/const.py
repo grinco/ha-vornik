@@ -20,6 +20,7 @@ CONF_PHONE_ONLY = "phone_only"
 CONF_DEFAULT_WORKFLOW = "default_workflow"
 CONF_TASKS_PER_DAY = "tasks_per_day"
 CONF_PUSH_URL = "push_url"
+CONF_RESULTS_MAY_ASK = "results_may_ask"  # #5: a result that asks opens the microphone; off by default
 PUSH_INTERNAL = "internal"
 PUSH_EXTERNAL = "external"
 WORK_TOOLS = frozenset({"delegate", "status", "result", "catalog"})
