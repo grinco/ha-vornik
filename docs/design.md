@@ -56,7 +56,8 @@ The address may be given as a bare host; the integration completes it to the com
 - **Anything else** registers no API. It raises one repair issue naming the entry, and logs the
   tools and the project it saw.
 - **An agent-admin key** (stage 3) is **not recognised yet: 0.3.6 sorts it as a work key.** When
-  stage 3 is built, setup tests for it first, by `define_workflow` in `tools/list`. With its
+  stage 3 is built, setup tests for it before the three kinds above, by `define_workflow` in
+  `tools/list`. With its
   option on (§8.2) it registers only the schedules API, never the work API; with it off it
   registers no API and raises no repair issue, as a work key does.
 
@@ -551,6 +552,13 @@ docs.vornik.io on 2026-12-17, and on a live 2026.12.3-156 daemon. A real
 agent-admin key was probed the same day (§8.10), and what is left of this stage waits on Vornik
 (§8.9).
 
+**§8.2, §8.3 and §8.5 are the draft from before the probe, kept for reference. Nothing is built
+from them.** When Vornik ships what §8.9 waits for, they are designed again as a whole and
+reviewed again, starting from what §8.10 found. Still to be decided then: which key and entry
+propose a schedule, which webhook receives a scheduled run's push and with what bearer (the stage
+2 webhook drops a push without one, §6.6), how a lost push is recovered, and when each state of
+the schedule map is written.
+
 ### 8.1 Three kinds of "later", three owners
 
 | what the person says | owner | key | why |
@@ -739,7 +747,7 @@ subscription uses. What they show, against §8.2 to §8.5:
   and closed states only. Delivery is at least once and in order; `gap` with `events_lost`
   after 7 days offline. A new URL or credential is approved on the phone; changing only `kinds`
   applies at once.
-- **How an approval finds its schedule:** `define_workflow` answers `{change_id, effect,
+- **How an approval finds its schedule:** `define_workflow` and `remove` answer `{change_id, effect,
   request_id, approval_url, reason, sentence}`, where `effect` is `applied`,
   `awaiting_approval` or `refused`. With `awaiting_approval`, `request_id` names the approval request, and the matching `approval`
   event carries the same value as its `subject_id`. It is not the workflow id. So each
