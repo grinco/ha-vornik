@@ -49,17 +49,16 @@ The address may be given as a bare host; the integration completes it to the com
 
 **On setup** the integration reads `tools/list` and calls `whoami`, then sorts the key:
 
+- **An agent-admin key** (stage 3) is **not recognised yet: 0.3.6 sorts it as a work key.** When
+  stage 3 is built, setup tests for it first, by `define_workflow` in `tools/list`. With its
+  option on (§8.2) it registers only the schedules API, never the work API. With it off it
+  registers no API and raises no repair issue, as a work key does.
 - **A work key** is offered `delegate`, `status`, `result` and `catalog`, and not `recall`. Its
   entry raises no repair issue. It registers the work API when stage 2 is on.
 - **A memory key** is offered `recall` and `remember`, and `whoami` names the expected project.
   That project is an option, `household` by default. Its entry registers the memory API.
 - **Anything else** registers no API. It raises one repair issue naming the entry, and logs the
   tools and the project it saw.
-- **An agent-admin key** (stage 3) is **not recognised yet: 0.3.6 sorts it as a work key.** When
-  stage 3 is built, setup tests for it before the three kinds above, by `define_workflow` in
-  `tools/list`. With its
-  option on (§8.2) it registers only the schedules API, never the work API; with it off it
-  registers no API and raises no repair issue, as a work key does.
 
 The project check stops a key with memory scopes on the wrong project from pointing recall at
 it. A failed `tools/list` or `whoami` leaves the entry to retry setup.
@@ -609,7 +608,8 @@ plus `when` in words. The integration builds the definition from a fixed templat
   and inputs. The tool answers "Asked: <label> every <words>. It starts once you approve it on
   your phone." It never says "Scheduled" before the approval event (§8.5).
 - **Changing a schedule is a new approval** (Vornik). `stop_schedule` removes it
-  with `remove {kind: workflow}`, which applies at once, without an approval (§8.10).
+  with `remove {kind: workflow}`. Vornik's source says that applies at once, without an
+  approval (§8.10, not observed).
 - **The integration keeps a schedule map,** like the task map: workflow id, label, words,
   cron, route, state (`asked`, `active`, `rejected`, `stopped`). Vornik is authoritative.
   `list_my_setup` is read at start-up and every hour, and the map follows it.
@@ -644,7 +644,8 @@ today: Vornik refuses to ask for a credential that only a subscription names. Th
 waits for that to change in Vornik (EaseIT-cz/vornik-enterprise#1154); it is not built without
 a bearer.
 
-- At setup the integration calls `subscribe {url, credential, kinds: [run, approval]}`. The URL is the entry's webhook (§6.6 rules).
+- At setup the integration calls `subscribe {url, credential, kinds: [approval]}`. The URL is
+  the entry's webhook (§6.6 rules).
 - **The bearer token:** Vornik refuses a token value. It takes a credential **name**, whose value
   the operator enters on the paired phone (`request_credential`). Setup therefore shows the
   generated token once, in a Home Assistant repair issue, and asks the operator to paste it
@@ -653,7 +654,7 @@ a bearer.
 - **Payload:** `{event_id, kind, state, subject_id, project_id?}`. Deduplicated by `event_id`;
   at least once and in order. A `gap` event (`events_lost`) triggers a full `list_my_setup`
   and `list` read.
-- **What each kind does:** `run` → the read in §8.3. `approval` → a schedule's map entry, found by
+- **What the kind does:** `approval` → a schedule's map entry, found by
   `request_id` (§8.10), moves to `active` or `rejected`, and the asker's route hears it once
   ("The <label> schedule is approved.").
 - **Later (operator, 2026-12-17):** `action` and `connection` as a Home Assistant event
@@ -717,13 +718,19 @@ nothing that writes. A test that fails on 0.3.6 comes first.
 ### 8.10 The agent-admin key, probed (2026-12-17)
 
 A real agent-admin key (namespace `homeassistant`, client kind `homeassistant`, daemon
-2026.12.3-156) was probed with `tools/list` and two reads. Nothing was created. The statements
-below come from the tools' own descriptions and those two answers, except four read in Vornik's
-source and not observed: the body of a scheduled run's push; removing a workflow applies at once, without an approval; a change that
-applies at once has no `request_id`; and `request_credential` refuses a name that only a
-subscription uses. What they show, against §8.2 to §8.5:
+2026.12.3-156) was probed with `tools/list` and five reads: `whoami`, `describe_installation`,
+`list_my_setup`, `catalog` and `list_recipes`. Nothing was created. The statements below come
+from the tools' own descriptions and those answers, except four, which were read in Vornik's
+source and not observed:
 
-- **The key:** 30 tools, among them `define_workflow`, `show_workflow`, `remove`,
+1. the body of a scheduled run's push;
+2. removing a workflow applies at once, without an approval;
+3. a change that applies at once has no `request_id`;
+4. `request_credential` refuses a name that only a subscription uses.
+
+What the probe shows, against §8.2 to §8.5:
+
+- **The key:** 30 tools. The ones that matter here: `define_workflow`, `show_workflow`, `remove`,
   `list_my_setup`, `request_credential`, `subscribe`, `unsubscribe`, `delegate`, `result`,
   `status`, `catalog` and `list`, and not `recall`. `whoami` answers
   `{project_id: "homeassistant--home", broker: true, client_kind}`. The
@@ -739,8 +746,8 @@ subscription uses. What they show, against §8.2 to §8.5:
 - **A schedule pushes its own runs:** `schedule.notify {url, credential?}` POSTs each run's id
   and state when it ends, needs input or waits for an approval, like `delegate`'s
   `notify`. The body is `{task_id, state, checkpoint_id?, schedule}`, and `schedule` is the
-  **workflow id**, so a run finds its entry in the schedule map (§8.3) by workflow id. **This replaces §8.3's "run events from the subscription".** A
-  scheduled run reaches Home Assistant by the same kind of push as stage 2 work. Run ids are
+  **workflow id**, so a run finds its entry in the schedule map (§8.3) by workflow id.
+  **This replaces §8.3's "run events from the subscription".** A scheduled run reaches Home Assistant by the same kind of push as stage 2 work. Run ids are
   also in `list_my_setup` (`recent_runs`).
 - **`subscribe {url, kinds, credential?}`:** kinds `approval`, `action`, `run`, `inbox`,
   `credential` and `connection`. Body `{event_id, kind, state, subject_id, project_id?}` holds ids
@@ -789,7 +796,7 @@ ships it.
 | `list` filtered by `task_type` (shipped 2026.12.4) | stage 2, mode L (#8): built |
 | an OAuth redirect preset for Home Assistant | easier OAuth sign-in |
 | narrow OAuth keys to the tools their scopes need | OAuth keys without the extra tools |
-| input-required push, answering a waiting task, scheduled-run pushes (shipped 2026.12.4; `reply` not for broker tasks) | `answer_work` (#9); stage 3 (#12) |
+| input-required push, answering a waiting task, scheduled-run pushes (shipped 2026.12.4; `reply` not for broker tasks) | `answer_work` (#9); stage 3 (#12): the push a schedule sends (§8.10) |
 | event subscriptions (shipped 2026.12.4, agent-admin keys only) | stage 3 (#12), §8.5; not needed for scheduled runs (§8.10) |
 | a broker key proposing a phone-approved schedule for a workflow it may delegate (EaseIT-cz/vornik-enterprise#1155) | recurring schedules (§8.3) |
 | `request_credential` accepting the credential a subscription names (EaseIT-cz/vornik-enterprise#1154) | the subscription (§8.5) |
