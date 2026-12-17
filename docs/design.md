@@ -599,7 +599,7 @@ EaseIT-cz/vornik-enterprise#1155 has shipped.
 The model never writes a workflow. `schedule_work` takes the same `request` as `start_work`,
 plus `when` in words. The integration builds the definition from a fixed template:
 
-- **What runs** (not possible, §8.10)**:** a copy of one workflow the work key's `catalog` offers (the same choice as
+- **What runs: not possible as written (§8.10).** The plan was a copy of one workflow the work key's `catalog` offers (the same choice as
   `start_work`, writing workflows excluded), with the request as its fixed `inputs`.
 - **When:** the integration turns `when` into a 5-field cron and Home Assistant's IANA time
   zone. A phrase it cannot turn into cron, more often than hourly, or one-off, is refused with
@@ -619,7 +619,9 @@ plus `when` in words. The integration builds the definition from a fixed templat
 **A run's result:** each run is a task in the schedule's project. The run's push
 names the task, and the schedule by its workflow id (§8.10; each schedule is its own workflow,
 so the id is unique). The integration reads `result` and delivers it through the stage 2
-ladder. A run that needs input or an approval is told to the phones once; a broker run
+ladder. `define_workflow`'s description names `result` for this, and it holds for a workflow in
+the key's own namespace. Which key reads a run of a household workflow is decided with
+EaseIT-cz/vornik-enterprise#1155. A run that needs input or an approval is told to the phones once; a broker run
 cannot be answered by voice, because Vornik's `reply` does not take broker tasks. A run missed
 while Vornik was down is skipped, not made up (Vornik).
 
@@ -649,7 +651,7 @@ a bearer.
 - At setup the integration calls `subscribe {url, credential, kinds: [approval]}`. **Not
   possible yet:** `credential` is required here, and Vornik has no way to enter it until
   EaseIT-cz/vornik-enterprise#1154 ships. The URL is the entry's webhook (§6.6 rules).
-- **The bearer token:** Vornik refuses a token value. It takes a credential **name**, whose value
+- **The bearer token: not possible yet (EaseIT-cz/vornik-enterprise#1154).** Vornik refuses a token value. It takes a credential **name**, whose value
   the operator enters on the paired phone (`request_credential`). Setup therefore shows the
   generated token once, in a Home Assistant repair issue, and asks the operator to paste it
   when the phone asks for the credential. Nothing arrives until Vornik's approval of the
@@ -658,7 +660,7 @@ a bearer.
   at least once and in order. A `gap` event (`events_lost`) triggers a full `list_my_setup`
   and `list` read.
 - **What the kind does:** `approval` → a schedule's map entry, found by
-  `request_id` (§8.10), moves to `active` or `rejected`, and the asker's route hears it once
+  `request_id` (§8.10; an answer that applies at once has none, read in source), moves to `active` or `rejected`, and the asker's route hears it once
   ("The <label> schedule is approved.").
 - **Later (operator, 2026-12-17):** `action` and `connection` as a Home Assistant event
   `vornik_event` on the bus (ids and states only, no text from Vornik), and `inbox`. Adding a
@@ -767,7 +769,7 @@ What the probe shows, against §8.2 to §8.5:
   `request_id` of its latest `define_workflow` answer, which finds it for an `approval` event
   (§8.5). A change that applies at once has no `request_id`;
   removing a workflow is such a change.
-- **The bearer is optional, and §8.5's paste is harder than written:** `credential` names a
+- **The bearer is optional, and §8.5's paste cannot work as written:** `credential` names a
   namespace credential, but `request_credential` asks only for a credential that a server of a
   project already names ("add the server first"). It refuses a name that only a
   subscription uses. A bare secret for a webhook bearer has no documented path. Without a
@@ -801,7 +803,7 @@ ships it.
 | `list` filtered by `task_type` (shipped 2026.12.4) | stage 2, mode L (#8): built |
 | an OAuth redirect preset for Home Assistant | easier OAuth sign-in |
 | narrow OAuth keys to the tools their scopes need | OAuth keys without the extra tools |
-| input-required push, answering a waiting task, scheduled-run pushes (shipped 2026.12.4; `reply` not for broker tasks) | `answer_work` (#9); stage 3 (#12): the push a schedule sends (§8.10) |
+| input-required push, answering a waiting task, scheduled-run pushes (shipped 2026.12.4; `reply` not for broker tasks) | `answer_work` (#9); stage 3 (#12): the push a schedule sends (§8.10; its body was read in source, not observed). Recurring schedules still wait for the #1155 row below |
 | event subscriptions (shipped 2026.12.4, agent-admin keys only) | stage 3 (#12), §8.5; not needed for scheduled runs (§8.10) |
 | a broker key proposing a phone-approved schedule for a workflow it may delegate (EaseIT-cz/vornik-enterprise#1155) | recurring schedules (§8.3) |
 | `request_credential` accepting the credential a subscription names (EaseIT-cz/vornik-enterprise#1154) | the subscription (§8.5) |
