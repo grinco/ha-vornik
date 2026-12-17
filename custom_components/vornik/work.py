@@ -28,6 +28,8 @@ STATUS_EVERY = 300.0  # a backstop for a lost push (operator, 2026-12-14)
 LOOKUP_AFTER = 120.0  # mode L (#8): first `list {task_type}` for an entry with no task id
 MORNING = time(9, 0)  # local wall-clock hour a held result goes to the phones; see release_at
 NOON = time(12, 0)  # a hold that begins before this is released at 09:00 the same day; see release_at
+ASK_WINDOW = 10 * 60.0  # #5: answer_result takes an answer this long after the question
+ANSWER_MAX = 500
 FRESH = 15 * 60.0  # a task that finishes within this many seconds of `started` (the request) is not held (operator, 2026-12-14)
 
 # Every state an entry can hold (design §7's table, rev 46's `waiting`).
@@ -70,6 +72,8 @@ class Entry:
     clock: float | None = None  # when the 6 h give-up clock started: `started`, or the end of a wait
     outcome: str | None = None  # "completed" or "unfinished", once the task has ended
     phones_failed: list[str] = field(default_factory=list)  # phones the last send missed while another got it (#11)
+    question: str | None = None  # #5: the spoken result that asked; never given to a model
+    asked_at: float | None = None  # #5: when the microphone was opened for the answer
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -184,6 +188,12 @@ def status_kind(status: Any) -> str:
     if value in _WAITING:
         return "waiting"
     return "running"
+
+
+def expects_reply(result: dict[str, Any]) -> bool:
+    """Vornik 2026.12.4: the result's egress says the workflow asks a question (#5). Only a literal true."""
+    egress = result.get("egress")
+    return isinstance(egress, dict) and egress.get("expects_reply") is True
 
 
 def completed(result: dict[str, Any]) -> bool:

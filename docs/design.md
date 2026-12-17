@@ -337,6 +337,34 @@ A room attempt goes to the phone when the satellite is `unavailable`.
 - **Completed, room:** the result's `speech` field is announced
   (`assist_satellite.announce`), at most 400 characters. Without one, "Your <label> is ready;
   ask me or check your phone." is announced and the text goes to the phones.
+- **A result that asks (#5, 2026-12-17; reworked after review the same day):** only with the
+  option `results_may_ask` (off by default). The conditions: the result's
+  `egress.expects_reply` is a literal `true` (Vornik 2026.12.4 documents that the result always
+  carries the field; a result without it counts as `false`), the route is the room, the
+  result has `speech`, and the satellite supports starting a conversation
+  (`AssistSatelliteEntityFeature.START_CONVERSATION`, used by its value 2; a test pins it to
+  Home Assistant's). Then:
+  1. The speech is **announced**, as for any result. If the announce fails, the attempt fails
+     and nothing more happens.
+  2. `assist_satellite.start_conversation` opens the microphone with a **fixed** start message
+     ("What should I tell it?", no pre-announce chime) and a **fixed** `extra_system_prompt`
+     that points the model at `answer_result`. **No result text is passed:** Home Assistant puts
+     `start_message` into the chat log as the assistant's own turn, so third-party text there
+     would reach the model unmarked, with its device tools live. If this call fails, the
+     result was still heard, so the attempt counts as delivered and only the answer is lost.
+  3. The integration keeps the question on the entry for 10 minutes (`question`, `asked_at`).
+     `answer_result(answer)` (offered only with the option on; the answer is 1 to 500
+     characters) takes the newest question asked **on the same satellite** within that window.
+     A refused start (the day's bound, a device not allowed) leaves the question waiting.
+     It starts new work on the same workflow with the request `Answer to "<question>": <answer>`,
+     through `start_work`'s refusals, the day's bound and the task map. The label is
+     "answer to <the original label>", so the model's tool answer carries the person's own
+     words, never the result's. One answer per question.
+
+  A night-held result reaches step 1 only when night mode is off and someone is in the room
+  (the hold's step 1), so the microphone never opens at night. A busy satellite makes the
+  announce or the start fail as any other failure does. Vornik keeps no conversation state,
+  which is why the integration, not the model, joins the question and the answer.
 - **Failed or cancelled:** "The <label> didn't finish." is announced; the detail goes to the
   phones only.
 - **Phone route:** the speech or the text, as a notification titled "Vornik: <label>".
@@ -420,6 +448,10 @@ in the store, POST only.
   model. They are removed from what is announced or sent to a phone: no model reads those, so
   the tags would only be noise there, and those paths have no in-band boundary at all. Keeping
   the tags is the default; only the two people paths ask for them to be removed.
+- **A result that asks opens a microphone** (#5, option `results_may_ask`, off by default). The
+  answer can start one more task, inside the same bounds as `start_work`. This path passes no
+  result text to the model: the integration joins question and answer and sends them back
+  to Vornik. `work_result` can still read the result into a turn, as before (path 3 above).
 - **Spoken in a room means heard by whoever is there.** The device filter and the phone-only
   list exist for that.
 

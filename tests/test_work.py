@@ -98,11 +98,14 @@ class FakeWork(FakeVornik):
             return {"task_id": args["task_id"], "status": "CANCELLED"}
         return {}
 
-    def finish(self, tid: str, speech: str | None = "Two flights under 200 euros.", text: str = "Full report.") -> None:
+    def finish(self, tid: str, speech: str | None = "Two flights under 200 euros.", text: str = "Full report.",
+               expects_reply: Any = None) -> None:
         self.status_of[tid] = "COMPLETED"
         output = {"speech": speech, "body": text} if speech else None
         res: dict[str, Any] = {"task_id": tid, "status": "COMPLETED", "complete": True,
                                "artifacts": [{"name": "report.md", "content": text}]}
+        if expects_reply is not None:
+            res["egress"] = {"expects_reply": expects_reply, "provenance": "third_party"}
         if output:
             res["output"] = output
         self.results[tid] = res
@@ -635,6 +638,167 @@ async def test_lost_push_is_found_by_the_five_minute_status_read(hass: HomeAssis
     freezer.tick(timedelta(seconds=3))
     await _mgr(entry).async_tick()
     assert len(house["announce"]) == 1 and e.state == "delivered"
+
+
+# ---------------------------------------------------------------- a result that asks (#5)
+
+QUESTION = "I found two flights. Shall I book the cheaper one?"
+ASKING = {**OPTIONS, "results_may_ask": True}
+
+
+async def _asking(hass, house, features: int = 3):
+    hass.states.async_set(SAT, "idle", {"supported_features": features})
+    house["start"] = async_mock_service(hass, "assist_satellite", "start_conversation")
+
+
+async def _asked(hass, house, client, entry, fake, expects_reply=True, speech=QUESTION, fail=False):
+    await _start(hass, entry)
+    e = next(x for x in _mgr(entry).entries.values() if x.task_id == f"task_{fake.next_task}")
+    tid = e.task_id
+    if fail:
+        fake.fail(tid)
+        fake.results[tid]["egress"] = {"expects_reply": True}
+    else:
+        fake.finish(tid, speech=speech, expects_reply=expects_reply)
+    await _push(hass, client, entry, e.push_token, {"task_id": tid, "state": "completed"})
+    return e
+
+
+def test_the_feature_flag_value_matches_home_assistant() -> None:
+    # Read from the source: importing assist_satellite pulls in tts and its optional dependencies.
+    import ast
+    import importlib.util
+    import pathlib
+
+    from custom_components.vornik.work_manager import START_CONVERSATION
+
+    spec = importlib.util.find_spec("homeassistant.components.assist_satellite")
+    tree = ast.parse((pathlib.Path(spec.submodule_search_locations[0]) / "const.py").read_text())
+    [cls] = [n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "AssistSatelliteEntityFeature"]
+    [value] = [n.value.value for n in cls.body if isinstance(n, ast.Assign) and n.targets[0].id == "START_CONVERSATION"]
+    assert START_CONVERSATION == value
+
+
+async def test_a_result_that_asks_is_announced_then_the_microphone_opens(hass: HomeAssistant, house, hass_client_no_auth) -> None:
+    await _asking(hass, house)
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=ASKING)
+    e = await _asked(hass, house, await hass_client_no_auth(), entry, fake)
+    assert house["announce"][0].data["message"] == QUESTION and e.state == "delivered"
+    [call] = house["start"]
+    assert call.data["entity_id"] == SAT and call.data["preannounce"] is False
+    # Home Assistant puts start_message into the chat log as the assistant's turn: no result text there.
+    assert QUESTION not in call.data["start_message"] and QUESTION not in call.data["extra_system_prompt"]
+    assert "Shall I" not in call.data["start_message"] + call.data["extra_system_prompt"]
+    assert "answer_result" in call.data["extra_system_prompt"]
+    assert e.question == QUESTION and e.asked_at is not None
+
+
+async def test_results_may_ask_is_off_by_default(hass: HomeAssistant, house, hass_client_no_auth) -> None:
+    await _asking(hass, house)
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    e = await _asked(hass, house, await hass_client_no_auth(), entry, fake)
+    assert house["start"] == [] and len(house["announce"]) == 1 and e.question is None
+    api = await _api(hass, entry, hass.data["_test_devices"]["sat"])
+    assert "answer_result" not in [t.name for t in api.tools]
+
+
+async def test_only_a_literal_true_asks(hass: HomeAssistant, house, hass_client_no_auth) -> None:
+    await _asking(hass, house)
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=ASKING)
+    client = await hass_client_no_auth()
+    for flag in (False, "true"):
+        await _asked(hass, house, client, entry, fake, expects_reply=flag)
+    assert house["start"] == [] and len(house["announce"]) == 2
+
+
+async def test_a_satellite_that_cannot_converse_only_announces(hass: HomeAssistant, house, hass_client_no_auth) -> None:
+    await _asking(hass, house, features=1)
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=ASKING)
+    await _asked(hass, house, await hass_client_no_auth(), entry, fake)
+    assert house["start"] == [] and house["announce"][0].data["message"] == QUESTION
+
+
+async def test_no_speech_or_a_failed_task_never_asks(hass: HomeAssistant, house, hass_client_no_auth) -> None:
+    await _asking(hass, house)
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=ASKING)
+    client = await hass_client_no_auth()
+    await _asked(hass, house, client, entry, fake, speech=None)
+    await _asked(hass, house, client, entry, fake, fail=True)
+    assert house["start"] == []
+    assert "is ready" in house["announce"][0].data["message"] and "didn't finish" in house["announce"][1].data["message"]
+
+
+async def test_an_asking_result_on_the_phone_route_is_text(hass: HomeAssistant, house, hass_client_no_auth) -> None:
+    await _asking(hass, house)
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=ASKING)
+    client = await hass_client_no_auth()
+    await _start(hass, entry, device=None)
+    [e] = _mgr(entry).entries.values()
+    fake.finish("task_1", speech=QUESTION, expects_reply=True)
+    await _push(hass, client, entry, e.push_token, {"task_id": "task_1", "state": "completed"})
+    assert house["start"] == [] and house["announce"] == [] and QUESTION in house["phone"][-1].data["message"]
+
+
+async def test_a_failed_start_conversation_still_counts_as_heard(hass: HomeAssistant, house, hass_client_no_auth) -> None:
+    hass.states.async_set(SAT, "idle", {"supported_features": 3})  # no start_conversation service: it raises
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=ASKING)
+    e = await _asked(hass, house, await hass_client_no_auth(), entry, fake)
+    assert e.state == "delivered" and len(house["announce"]) == 1 and e.question is None
+
+
+async def test_a_failed_announce_does_not_open_the_microphone(hass: HomeAssistant, house, hass_client_no_auth) -> None:
+    await _asking(hass, house)
+    hass.services.async_remove("assist_satellite", "announce")
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=ASKING)
+    e = await _asked(hass, house, await hass_client_no_auth(), entry, fake)
+    assert house["start"] == [] and e.retry_at is not None and e.question is None
+
+
+async def test_answer_result_starts_the_answer_as_new_work(hass: HomeAssistant, house, hass_client_no_auth) -> None:
+    await _asking(hass, house)
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=ASKING)
+    e = await _asked(hass, house, await hass_client_no_auth(), entry, fake)
+    api = await _api(hass, entry, hass.data["_test_devices"]["sat"])
+    said = await _call(api, "answer_result", answer="yes, the cheaper one")
+    assert said.startswith("Started:") and "Shall I" not in said  # the result's text never goes to the model
+    last = fake.delegations()[-1]
+    assert last["workflow"] == e.workflow
+    assert QUESTION in last["prompt"] and "yes, the cheaper one" in last["prompt"]
+    assert e.question is None
+    again = await _call(api, "answer_result", answer="and a hotel")
+    assert again.startswith("Not started:")  # one answer per question
+
+
+async def test_a_refused_answer_leaves_the_question_waiting(hass: HomeAssistant, house, hass_client_no_auth) -> None:
+    await _asking(hass, house)
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options={**ASKING, "tasks_per_day": 1})  # the first task used it
+    e = await _asked(hass, house, await hass_client_no_auth(), entry, fake)
+    api = await _api(hass, entry, hass.data["_test_devices"]["sat"])
+    assert (await _call(api, "answer_result", answer="yes")).startswith("Not started:")
+    assert e.question == QUESTION and len(fake.delegations()) == 1
+
+
+async def test_answer_result_refuses_late_or_elsewhere(hass: HomeAssistant, house, hass_client_no_auth, freezer) -> None:
+    await _asking(hass, house)
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=ASKING)
+    await _asked(hass, house, await hass_client_no_auth(), entry, fake)
+    elsewhere = await _api(hass, entry, hass.data["_test_devices"]["kid"])
+    assert (await _call(elsewhere, "answer_result", answer="yes")).startswith("Not started:")
+    freezer.tick(timedelta(minutes=10, seconds=1))
+    here = await _api(hass, entry, hass.data["_test_devices"]["sat"])
+    assert (await _call(here, "answer_result", answer="yes")).startswith("Not started:")
+    assert len(fake.delegations()) == 1
 
 
 # ---------------------------------------------------------------- the ladder

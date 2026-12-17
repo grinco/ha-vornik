@@ -67,7 +67,8 @@
           "phone_only": "Workflows whose results are never spoken",
           "default_workflow": "Default workflow",
           "tasks_per_day": "Most tasks started a day",
-          "push_url": "Where Vornik sends results"
+          "push_url": "Where Vornik sends results",
+          "results_may_ask": "A result that asks a question opens the microphone for the answer"
         },
         "data_description": {
           "push_url": "Internal: Home Assistant's address on your network; Vornik must be able to reach it. External: Home Assistant's external URL, over https. This opens the webhook to callers from any address; a push is then accepted only with its task's secret token."

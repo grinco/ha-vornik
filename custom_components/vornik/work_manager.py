@@ -33,6 +33,7 @@ from .const import (
     CONF_PHONE_ONLY,
     CONF_PHONES,
     CONF_PUSH_URL,
+    CONF_RESULTS_MAY_ASK,
     CONF_TASKS_PER_DAY,
     CONF_WORK_DEVICES,
     CONF_WORKFLOWS,
@@ -55,6 +56,13 @@ STARTED = "Started: "
 NOT_STARTED = "Not started: "  # work_api.API_PROMPT tells the model what this prefix means
 MSG_NOT_HERE = "work can't be started from this device."
 NOT_CANCELLED = "Not cancelled: "
+# AssistSatelliteEntityFeature.START_CONVERSATION; the value, so the assist_satellite integration is not imported
+START_CONVERSATION = 2
+ASK_BACK = "What should I tell it?"
+ASK_PROMPT = (
+    "You just read out a work result that asks the person a question. If they answer it, call "
+    "answer_result with their answer in their own words. Otherwise carry on as usual."
+)
 MSG_CANCEL_NOT_HERE = "work can't be cancelled from this device."
 MSG_DAY_BOUND = "That's all the work I can start today."
 MSG_NO_WORKFLOWS = "I can't start work: no workflow is available."
@@ -183,14 +191,14 @@ class WorkManager:
         from any address; each is acted on only with the bearer token of an open entry."""
         return self.opts.get(CONF_PUSH_URL) == PUSH_EXTERNAL
 
-    async def async_start_work(self, request: Any, workflow: Any, device_id: str | None) -> str:
-        answer = await self._start_work(request, workflow, device_id)
+    async def async_start_work(self, request: Any, workflow: Any, device_id: str | None, label: str | None = None) -> str:
+        answer = await self._start_work(request, workflow, device_id, label)
         if isinstance(answer, _MaybeStarted):
             return str(answer)
         _LOGGER.info("work: not started: %s", answer)
         return NOT_STARTED + answer
 
-    async def _start_work(self, request: Any, workflow: Any, device_id: str | None) -> str:
+    async def _start_work(self, request: Any, workflow: Any, device_id: str | None, label: str | None = None) -> str:
         if not self._device_allowed(device_id):
             return MSG_NOT_HERE
         text = work.clean_request(request)
@@ -234,7 +242,7 @@ class WorkManager:
             area, sat = self._where(device_id)
             phone_only = wid in (self.opts.get(CONF_PHONE_ONLY) or [])
             entry = work.Entry(
-                run_ref=secrets.token_hex(16), label=work.label_of(text), workflow=wid,
+                run_ref=secrets.token_hex(16), label=label or work.label_of(text), workflow=wid,
                 area=area, satellite=sat, deliver="room" if (area and not phone_only) else "phone",
                 started=_now(), push_token=secrets.token_hex(32),
             )
@@ -549,6 +557,7 @@ class WorkManager:
         await self._save()
 
     async def _deliver(self, e: work.Entry, target: str) -> bool:
+        asks = False
         if e.gave_up:
             speech, text, done = None, "", False
             e.outcome = "unfinished"
@@ -557,6 +566,7 @@ class WorkManager:
             if res is None:
                 return False
             done = work.completed(res)
+            asks = work.expects_reply(res)  # acted on only with speech, on the completed room path
             speech, text = work.result_text(res, for_people=True) if done else (None, str(res.get("last_error") or ""))
             e.outcome = "completed" if done else "unfinished"
         prefix = ("Late: " if e.late else "") + ("Held overnight: " if e.held else "")
@@ -568,10 +578,58 @@ class WorkManager:
             return bool(await self._phone(e.label, prefix + detail, e))
         if target == "room":
             if speech:
-                return await self._announce(e, prefix + speech)
+                if not await self._announce(e, prefix + speech):
+                    return False
+                if asks and self.opts.get(CONF_RESULTS_MAY_ASK) and self._can_converse(e):
+                    await self._converse(e, speech)
+                return True
             return (await self._announce(e, prefix + f"Your {e.label} is ready; ask me or check your phone.")
                     and bool(await self._phone(e.label, prefix + work.cut(text, work.PHONE_MAX), e)))
         return bool(await self._phone(e.label, prefix + work.cut(speech or text or "Done, no text.", work.PHONE_MAX), e))
+
+    def _can_converse(self, e: work.Entry) -> bool:
+        state = self.hass.states.get(e.satellite) if e.satellite else None
+        features = int((state.attributes.get("supported_features") or 0) if state else 0)
+        return bool(features & START_CONVERSATION)
+
+    async def _converse(self, e: work.Entry, question: str) -> None:
+        """#5: after the announce, open the microphone. Only fixed text reaches the model: Home
+        Assistant puts start_message into the chat log as the assistant's own turn, so the result
+        (third-party text) is never passed here. answer_result joins question and answer itself."""
+        try:
+            async with asyncio.timeout(60):
+                await self.hass.services.async_call(
+                    "assist_satellite", "start_conversation",
+                    {"entity_id": e.satellite, "start_message": ASK_BACK, "preannounce": False,
+                     "extra_system_prompt": ASK_PROMPT},
+                    blocking=True,
+                )
+        except Exception as err:  # noqa: BLE001 - the result was heard; only the answer is lost
+            _LOGGER.warning("work: start_conversation for %s failed: %s", e.run_ref[:8], err)
+            return
+        e.question, e.asked_at = question, _now()
+
+    async def async_answer(self, answer: Any, device_id: str | None) -> str:
+        """#5: answer the newest result that asked in this room, as new work on the same workflow."""
+        text = answer.strip() if isinstance(answer, str) else ""
+        if not 0 < len(text) <= work.ANSWER_MAX:
+            return NOT_STARTED + MSG_BAD_REQUEST
+        _, sat = self._where(device_id)
+        now = _now()
+        asked = sorted((x for x in self.entries.values() if x.question and x.asked_at and sat and x.satellite == sat
+                        and now - x.asked_at <= work.ASK_WINDOW), key=lambda x: x.asked_at or 0, reverse=True)
+        if not asked:
+            return NOT_STARTED + "there's no question waiting for an answer here."
+        e = asked[0]
+        question, asked_at = e.question, e.asked_at
+        e.question = e.asked_at = None  # one answer per question
+        await self._save()
+        said = await self.async_start_work(f'Answer to "{question}": {text}', e.workflow, device_id,
+                                           label=work.cut(f"answer to {e.label}", work.LABEL_MAX))
+        if said.startswith(NOT_STARTED):  # refused (a limit, a device): the question still waits
+            e.question, e.asked_at = question, asked_at
+            await self._save()
+        return said
 
     async def _announce(self, e: work.Entry, message: str) -> bool:
         try:
