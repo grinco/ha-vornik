@@ -55,6 +55,8 @@ STARTED = "Started: "
 NOT_STARTED = "Not started: "  # work_api.API_PROMPT tells the model what this prefix means
 MSG_NOT_HERE = "work can't be started from this device."
 NOT_CANCELLED = "Not cancelled: "
+# AssistSatelliteEntityFeature.START_CONVERSATION; the value, so the assist_satellite integration is not imported
+START_CONVERSATION = 2
 MSG_CANCEL_NOT_HERE = "work can't be cancelled from this device."
 MSG_DAY_BOUND = "That's all the work I can start today."
 MSG_NO_WORKFLOWS = "I can't start work: no workflow is available."
@@ -549,6 +551,7 @@ class WorkManager:
         await self._save()
 
     async def _deliver(self, e: work.Entry, target: str) -> bool:
+        asks = False
         if e.gave_up:
             speech, text, done = None, "", False
             e.outcome = "unfinished"
@@ -557,6 +560,7 @@ class WorkManager:
             if res is None:
                 return False
             done = work.completed(res)
+            asks = work.expects_reply(res)  # read only on the completed path below
             speech, text = work.result_text(res, for_people=True) if done else (None, str(res.get("last_error") or ""))
             e.outcome = "completed" if done else "unfinished"
         prefix = ("Late: " if e.late else "") + ("Held overnight: " if e.held else "")
@@ -568,10 +572,36 @@ class WorkManager:
             return bool(await self._phone(e.label, prefix + detail, e))
         if target == "room":
             if speech:
+                if asks and self._can_converse(e):
+                    return await self._converse(e, prefix + speech)
                 return await self._announce(e, prefix + speech)
             return (await self._announce(e, prefix + f"Your {e.label} is ready; ask me or check your phone.")
                     and bool(await self._phone(e.label, prefix + work.cut(text, work.PHONE_MAX), e)))
         return bool(await self._phone(e.label, prefix + work.cut(speech or text or "Done, no text.", work.PHONE_MAX), e))
+
+    def _can_converse(self, e: work.Entry) -> bool:
+        state = self.hass.states.get(e.satellite) if e.satellite else None
+        features = int((state.attributes.get("supported_features") or 0) if state else 0)
+        return bool(features & START_CONVERSATION)
+
+    async def _converse(self, e: work.Entry, message: str) -> bool:
+        """#5: speak a result that asks a question and open the microphone for the answer."""
+        prompt = (
+            f"You just told the person the result of their {e.label} (Vornik workflow {e.workflow}), "
+            "which asks them a question. Vornik keeps no conversation state: if they answer, start new work "
+            "with start_work and include both the question and their answer in the request."
+        )
+        try:
+            async with asyncio.timeout(60):
+                await self.hass.services.async_call(
+                    "assist_satellite", "start_conversation",
+                    {"entity_id": e.satellite, "start_message": message, "extra_system_prompt": prompt},
+                    blocking=True,
+                )
+        except Exception as err:  # noqa: BLE001 - fails the attempt; the ladder retries
+            _LOGGER.warning("work: start_conversation for %s failed: %s", e.run_ref[:8], err)
+            return False
+        return True
 
     async def _announce(self, e: work.Entry, message: str) -> bool:
         try:

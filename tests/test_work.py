@@ -98,11 +98,14 @@ class FakeWork(FakeVornik):
             return {"task_id": args["task_id"], "status": "CANCELLED"}
         return {}
 
-    def finish(self, tid: str, speech: str | None = "Two flights under 200 euros.", text: str = "Full report.") -> None:
+    def finish(self, tid: str, speech: str | None = "Two flights under 200 euros.", text: str = "Full report.",
+               expects_reply: Any = None) -> None:
         self.status_of[tid] = "COMPLETED"
         output = {"speech": speech, "body": text} if speech else None
         res: dict[str, Any] = {"task_id": tid, "status": "COMPLETED", "complete": True,
                                "artifacts": [{"name": "report.md", "content": text}]}
+        if expects_reply is not None:
+            res["egress"] = {"expects_reply": expects_reply, "provenance": "third_party"}
         if output:
             res["output"] = output
         self.results[tid] = res
@@ -635,6 +638,108 @@ async def test_lost_push_is_found_by_the_five_minute_status_read(hass: HomeAssis
     freezer.tick(timedelta(seconds=3))
     await _mgr(entry).async_tick()
     assert len(house["announce"]) == 1 and e.state == "delivered"
+
+
+# ---------------------------------------------------------------- a result that asks (#5)
+
+QUESTION = "I found two flights. Shall I book the cheaper one?"
+
+
+async def _asking(hass, house, features: int = 3):
+    hass.states.async_set(SAT, "idle", {"supported_features": features})
+    house["start"] = async_mock_service(hass, "assist_satellite", "start_conversation")
+
+
+async def test_a_result_that_asks_opens_the_microphone(hass: HomeAssistant, house, hass_client_no_auth) -> None:
+    await _asking(hass, house)
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    client = await hass_client_no_auth()
+    await _start(hass, entry)
+    [e] = _mgr(entry).entries.values()
+    fake.finish("task_1", speech=QUESTION, expects_reply=True)
+    await _push(hass, client, entry, e.push_token, {"task_id": "task_1", "state": "completed"})
+    assert house["announce"] == [] and e.state == "delivered"
+    [call] = house["start"]
+    assert call.data["entity_id"] == SAT and call.data["start_message"] == QUESTION
+    prompt = call.data["extra_system_prompt"]
+    assert e.label in prompt and "deep-research" in prompt and "start_work" in prompt
+
+
+async def test_expects_reply_false_or_not_literal_true_announces(hass: HomeAssistant, house, hass_client_no_auth) -> None:
+    await _asking(hass, house)
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    client = await hass_client_no_auth()
+    for n, flag in enumerate((False, "true"), start=1):
+        await _start(hass, entry, request=f"request number {n}")
+        e = _mgr(entry).entries[[r for r, x in _mgr(entry).entries.items() if x.task_id == f"task_{n}"][0]]
+        fake.finish(f"task_{n}", speech=QUESTION, expects_reply=flag)
+        await _push(hass, client, entry, e.push_token, {"task_id": f"task_{n}", "state": "completed"})
+    assert house["start"] == [] and len(house["announce"]) == 2
+
+
+async def test_a_satellite_that_cannot_converse_gets_an_announce(hass: HomeAssistant, house, hass_client_no_auth) -> None:
+    await _asking(hass, house, features=1)  # ANNOUNCE only
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    client = await hass_client_no_auth()
+    await _start(hass, entry)
+    [e] = _mgr(entry).entries.values()
+    fake.finish("task_1", speech=QUESTION, expects_reply=True)
+    await _push(hass, client, entry, e.push_token, {"task_id": "task_1", "state": "completed"})
+    assert house["start"] == [] and house["announce"][0].data["message"] == QUESTION
+
+
+async def test_an_asking_result_without_speech_is_announced_as_ready(hass: HomeAssistant, house, hass_client_no_auth) -> None:
+    await _asking(hass, house)
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    client = await hass_client_no_auth()
+    await _start(hass, entry)
+    [e] = _mgr(entry).entries.values()
+    fake.finish("task_1", speech=None, expects_reply=True)
+    await _push(hass, client, entry, e.push_token, {"task_id": "task_1", "state": "completed"})
+    assert house["start"] == [] and "is ready" in house["announce"][0].data["message"]
+
+
+async def test_an_asking_result_on_the_phone_route_is_text(hass: HomeAssistant, house, hass_client_no_auth) -> None:
+    await _asking(hass, house)
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    client = await hass_client_no_auth()
+    await _start(hass, entry, device=None)  # no room: the phone route
+    [e] = _mgr(entry).entries.values()
+    fake.finish("task_1", speech=QUESTION, expects_reply=True)
+    await _push(hass, client, entry, e.push_token, {"task_id": "task_1", "state": "completed"})
+    assert house["start"] == [] and house["announce"] == []
+    assert QUESTION in house["phone"][-1].data["message"]
+
+
+async def test_a_failed_task_that_would_ask_is_announced_as_unfinished(hass: HomeAssistant, house, hass_client_no_auth) -> None:
+    await _asking(hass, house)
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    client = await hass_client_no_auth()
+    await _start(hass, entry)
+    [e] = _mgr(entry).entries.values()
+    fake.fail("task_1")
+    fake.results["task_1"]["egress"] = {"expects_reply": True}
+    await _push(hass, client, entry, e.push_token, {"task_id": "task_1", "state": "failed"})
+    assert house["start"] == [] and "didn't finish" in house["announce"][0].data["message"]
+
+
+async def test_a_failed_start_conversation_is_retried(hass: HomeAssistant, house, hass_client_no_auth) -> None:
+    hass.states.async_set(SAT, "idle", {"supported_features": 3})
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)  # no start_conversation service: the call raises
+    client = await hass_client_no_auth()
+    await _start(hass, entry)
+    [e] = _mgr(entry).entries.values()
+    fake.finish("task_1", speech=QUESTION, expects_reply=True)
+    await _push(hass, client, entry, e.push_token, {"task_id": "task_1", "state": "completed"})
+    assert e.state == "running" and e.attempts == 1 and e.retry_at is not None
+    assert house["announce"] == []  # not silently downgraded to an announce
 
 
 # ---------------------------------------------------------------- the ladder

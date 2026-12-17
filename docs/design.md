@@ -337,6 +337,18 @@ A room attempt goes to the phone when the satellite is `unavailable`.
 - **Completed, room:** the result's `speech` field is announced
   (`assist_satellite.announce`), at most 400 characters. Without one, "Your <label> is ready;
   ask me or check your phone." is announced and the text goes to the phones.
+- **A result that asks (#5, 2026-12-17):** when the result's `egress.expects_reply` is `true`
+  (Vornik 2026.12.4; the result always carries it, `true` or `false`), the route is the room,
+  the result has a `speech` field, and the satellite supports starting a conversation
+  (`AssistSatelliteEntityFeature.START_CONVERSATION`), the speech is spoken with
+  `assist_satellite.start_conversation` instead of `announce`, so the microphone opens and
+  the person can answer at once. Vornik keeps no conversation state, so the answer is a new
+  turn for the assistant. `extra_system_prompt` tells it what was just asked: the label, the
+  workflow, and that an answer means new work through `start_work`, carrying the question and
+  the answer. Only a literal `true` counts. In every other case the result is announced as
+  before: a satellite without the feature, the phone route, a missing `speech`, a failed task.
+  A failed `start_conversation` fails the attempt like a failed announce, and the ladder
+  retries. A retry on the phone sends the text, which cannot be answered there.
 - **Failed or cancelled:** "The <label> didn't finish." is announced; the detail goes to the
   phones only.
 - **Phone route:** the speech or the text, as a notification titled "Vornik: <label>".

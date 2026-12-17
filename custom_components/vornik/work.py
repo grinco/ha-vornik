@@ -186,6 +186,12 @@ def status_kind(status: Any) -> str:
     return "running"
 
 
+def expects_reply(result: dict[str, Any]) -> bool:
+    """Vornik 2026.12.4: the result's egress says the workflow asks a question (#5). Only a literal true."""
+    egress = result.get("egress")
+    return isinstance(egress, dict) and egress.get("expects_reply") is True
+
+
 def completed(result: dict[str, Any]) -> bool:
     return str(result.get("status") or "").upper() == "COMPLETED"
 
