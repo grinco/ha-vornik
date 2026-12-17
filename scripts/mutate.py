@@ -31,6 +31,7 @@ MUTANTS = [
     ("mode L: not late", C + "work_manager.py", "            e.late = e.state == work.UNCONFIRMED\n            e.task_id, e.state, e.clock", "            e.task_id, e.state, e.clock"),
     ("mode L: without list", C + "__init__.py", 'can_list="list" in tools', "can_list=True"),
     ("mode L: errors propagate", C + "work_manager.py", "except Exception as err:  # noqa: BLE001 - a failed lookup changes nothing", "except ValueError as err:  # noqa: BLE001 - a failed lookup changes nothing"),
+    ("asks: refused answer loses the question", C + "work_manager.py", "            e.question, e.asked_at = question, asked_at\n", ""),
     ("asks: never converses", C + "work_manager.py", "                    await self._converse(e, speech)\n", "                    pass\n"),
     ("asks: option ignored", C + "work_manager.py", "if asks and self.opts.get(CONF_RESULTS_MAY_ASK) and self._can_converse(e):", "if asks and self._can_converse(e):"),
     ("asks: feature not checked", C + "work_manager.py", "if asks and self.opts.get(CONF_RESULTS_MAY_ASK) and self._can_converse(e):", "if asks and self.opts.get(CONF_RESULTS_MAY_ASK):"),

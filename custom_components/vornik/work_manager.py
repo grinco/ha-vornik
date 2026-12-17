@@ -566,7 +566,7 @@ class WorkManager:
             if res is None:
                 return False
             done = work.completed(res)
-            asks = work.expects_reply(res)  # read only on the completed path below
+            asks = work.expects_reply(res)  # acted on only with speech, on the completed room path
             speech, text = work.result_text(res, for_people=True) if done else (None, str(res.get("last_error") or ""))
             e.outcome = "completed" if done else "unfinished"
         prefix = ("Late: " if e.late else "") + ("Held overnight: " if e.held else "")
@@ -621,10 +621,15 @@ class WorkManager:
         if not asked:
             return NOT_STARTED + "there's no question waiting for an answer here."
         e = asked[0]
-        request = f'Answer to "{e.question}": {text}'
+        question, asked_at = e.question, e.asked_at
         e.question = e.asked_at = None  # one answer per question
         await self._save()
-        return await self.async_start_work(request, e.workflow, device_id, label=work.cut(f"answer to {e.label}", work.LABEL_MAX))
+        said = await self.async_start_work(f'Answer to "{question}": {text}', e.workflow, device_id,
+                                           label=work.cut(f"answer to {e.label}", work.LABEL_MAX))
+        if said.startswith(NOT_STARTED):  # refused (a limit, a device): the question still waits
+            e.question, e.asked_at = question, asked_at
+            await self._save()
+        return said
 
     async def _announce(self, e: work.Entry, message: str) -> bool:
         try:

@@ -355,6 +355,7 @@ A room attempt goes to the phone when the satellite is `unavailable`.
   3. The integration keeps the question on the entry for 10 minutes (`question`, `asked_at`).
      `answer_result(answer)` (offered only with the option on; the answer is 1 to 500
      characters) takes the newest question asked **on the same satellite** within that window.
+     A refused start (the day's bound, a device not allowed) leaves the question waiting.
      It starts new work on the same workflow with the request `Answer to "<question>": <answer>`,
      through `start_work`'s refusals, the day's bound and the task map. The label is
      "answer to <the original label>", so the model's tool answer carries the person's own
@@ -448,9 +449,9 @@ in the store, POST only.
   the tags would only be noise there, and those paths have no in-band boundary at all. Keeping
   the tags is the default; only the two people paths ask for them to be removed.
 - **A result that asks opens a microphone** (#5, option `results_may_ask`, off by default). The
-  answer can start one more task, inside the same bounds as `start_work`. No result text
-  reaches the model on this path: the integration joins question and answer and sends them
-  back to Vornik.
+  answer can start one more task, inside the same bounds as `start_work`. This path passes no
+  result text to the model: the integration joins question and answer and sends them back
+  to Vornik. `work_result` can still read the result into a turn, as before (path 3 above).
 - **Spoken in a room means heard by whoever is there.** The device filter and the phone-only
   list exist for that.
 

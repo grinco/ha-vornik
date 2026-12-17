@@ -771,6 +771,16 @@ async def test_answer_result_starts_the_answer_as_new_work(hass: HomeAssistant, 
     assert again.startswith("Not started:")  # one answer per question
 
 
+async def test_a_refused_answer_leaves_the_question_waiting(hass: HomeAssistant, house, hass_client_no_auth) -> None:
+    await _asking(hass, house)
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options={**ASKING, "tasks_per_day": 1})  # the first task used it
+    e = await _asked(hass, house, await hass_client_no_auth(), entry, fake)
+    api = await _api(hass, entry, hass.data["_test_devices"]["sat"])
+    assert (await _call(api, "answer_result", answer="yes")).startswith("Not started:")
+    assert e.question == QUESTION and len(fake.delegations()) == 1
+
+
 async def test_answer_result_refuses_late_or_elsewhere(hass: HomeAssistant, house, hass_client_no_auth, freezer) -> None:
     await _asking(hass, house)
     fake = FakeWork()
