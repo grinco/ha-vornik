@@ -55,6 +55,9 @@ The address may be given as a bare host; the integration completes it to the com
   That project is an option, `household` by default. Its entry registers the memory API.
 - **Anything else** registers no API. It raises one repair issue naming the entry, and logs the
   tools and the project it saw.
+- **An agent-admin key** (stage 3) is **not recognised yet: 0.3.6 sorts it as a work key.** When
+  stage 3 is built, setup tests for it first, by `define_workflow` in `tools/list`. With its
+  option off (§8.2) it registers no API and raises no repair issue, as a work key does.
 
 The project check stops a key with memory scopes on the wrong project from pointing recall at
 it. A failed `tools/list` or `whoami` leaves the entry to retry setup.
@@ -703,14 +706,15 @@ nothing that writes. A test that fails on 0.3.6 comes first.
 
 A real agent-admin key (namespace `homeassistant`, client kind `homeassistant`, daemon
 2026.12.3-156) was probed with `tools/list` and two reads. Nothing was created. The statements
-below come from the tools' own descriptions and those two answers, except two read in Vornik's
-source and not observed: removing a workflow applies at once, without an approval; and a change
-that applies at once has no `request_id`. What they show, against §8.2 to §8.5:
+below come from the tools' own descriptions and those two answers, except three read in Vornik's
+source and not observed: removing a workflow applies at once, without an approval; a change that
+applies at once has no `request_id`; and `request_credential` refuses a name that only a
+subscription uses. What they show, against §8.2 to §8.5:
 
 - **The key:** 30 tools, among them `define_workflow`, `show_workflow`, `remove`,
   `list_my_setup`, `request_credential`, `subscribe`, `unsubscribe`, `delegate`, `result`,
-  `status` and `list`. `whoami` answers `{project_id: "homeassistant--home", broker: true,
-  client_kind}`. The namespace starts with one home project and a budget of 2 USD a month
+  `status`, `catalog` and `list`, and not `recall`. `whoami` answers
+  `{project_id: "homeassistant--home", broker: true, client_kind}`. The namespace starts with one home project and a budget of 2 USD a month
   (ceiling 10).
 - **0.3.6 takes it for a work key:** it is offered `delegate`, `status`, `result` and `catalog`
   and not `recall`, which is the setup check's whole test for a work key (§2). With
@@ -730,11 +734,13 @@ that applies at once has no `request_id`. What they show, against §8.2 to §8.5
   and closed states only. Delivery is at least once and in order; `gap` with `events_lost`
   after 7 days offline. A new URL or credential is approved on the phone; changing only `kinds`
   applies at once. An answer of `awaiting_approval` carries a `request_id`, the
-  `subject_id` of the matching `approval` event. A change that applies at once has none;
-  removing a workflow is one.
+  `subject_id` of the matching `approval` event. It is not the workflow id, so the schedule map
+  (§8.3) must store the `request_id` of each `define_workflow` answer and find the entry by it.
+  A change that applies at once has none; removing a workflow is one.
 - **The bearer is optional, and §8.5's paste is harder than written:** `credential` names a
   namespace credential, but `request_credential` asks only for a credential that a server of a
-  project already names ("add the server first"). A bare secret for a webhook bearer has no
+  project already names ("add the server first"). It refuses a name
+  that only a subscription uses. A bare secret for a webhook bearer has no
   documented path. Without a credential, pushes carry no bearer.
 - **A private push address** must be in the home project's `companion_push.allowed_cidrs`, and
   no agent-admin tool sets that list. Home Assistant's external URL, which stage 2 already uses,
