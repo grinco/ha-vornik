@@ -601,6 +601,9 @@ while Vornik was down is skipped, not made up (Vornik).
 
 ### 8.4 One-off at a time: the integration's timer
 
+**Built (2026-12-17, #32): see §6.9, which supersedes this section.** As built, `at` is an ISO
+local date and time the model writes, not words.
+
 - `start_work` gains `at` (optional, words). The integration resolves it to a local time
   between 2 minutes and 7 days ahead, else "Not started:".
 - The entry is written as `scheduled` with `due`, and the day's count is taken **at the start
@@ -630,6 +633,9 @@ while Vornik was down is skipped, not made up (Vornik).
   kind later changes only `kinds`, which Vornik applies without a new approval.
 
 ### 8.6 House events: the action `vornik.start_work`
+
+**Built (2026-12-17, #31): see §6.8, which supersedes this section.** As built, an optional
+`satellite` picks the room route, and without one the result goes to the phones.
 
 - An action with `request`, `workflow` (optional) and `route` (`phone`, or a satellite
   entity). It goes through the same refusals, the day's bound and the task map as the voice
@@ -663,8 +669,8 @@ while Vornik was down is skipped, not made up (Vornik).
 
 1. Probe a real agent-admin key: `describe_installation`, the `define_workflow`,
    `request_credential` and removal arguments. Amend this section.
-2. `vornik.start_work` action (§8.6): stage 2 key only, small.
-3. One-off `at` (§8.4).
+2. `vornik.start_work` action (§8.6): **done**, #31 (§6.8).
+3. One-off `at` (§8.4): **done**, #32 (§6.9).
 4. The subscription (§8.5), then recurring schedules (§8.3).
 
 ## 9. Vornik dependencies
