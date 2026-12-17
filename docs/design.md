@@ -670,7 +670,11 @@ local date and time the model writes, not words.
 1. Probe a real agent-admin key: **done**, §8.10.
 2. `vornik.start_work` action (§8.6): **done**, #31 (§6.8).
 3. One-off `at` (§8.4): **done**, #32 (§6.9).
-4. The subscription (§8.5), then recurring schedules (§8.3).
+4. Recurring schedules (§8.3): **waiting on Vornik** (operator, 2026-12-17). A schedule must
+   run the household's existing broker workflows, which an agent-admin key cannot reach
+   (§8.10). Asked upstream: a broker key proposing a phone-approved schedule for a workflow it
+   may delegate (EaseIT-cz/vornik-enterprise#1155). No integration-side recurring timer.
+5. The subscription (§8.5): after schedules, with `action`, `connection` and `inbox`.
 
 ### 8.10 The agent-admin key, probed (2026-12-17)
 
