@@ -89,5 +89,29 @@
         "external": "External URL"
       }
     }
+  },
+  "services": {
+    "start_work": {
+      "name": "Start work",
+      "description": "Hand a request to a Vornik workflow from an automation. The result comes back like a spoken request's: to the satellite's room, or to the phones.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Work entry",
+          "description": "The Vornik work entry. Needed only when there are several."
+        },
+        "request": {
+          "name": "Request",
+          "description": "The work, in words (up to 1000 characters)."
+        },
+        "workflow": {
+          "name": "Workflow",
+          "description": "Optional: a workflow the entry may start. Without it, the default."
+        },
+        "satellite": {
+          "name": "Satellite",
+          "description": "Optional: speak the result in this satellite's room. Without it, the result goes to the phones."
+        }
+      }
+    }
   }
 }

@@ -455,6 +455,38 @@ in the store, POST only.
 - **Spoken in a room means heard by whoever is there.** The device filter and the phone-only
   list exist for that.
 
+### 6.8 The action `vornik.start_work` (2026-12-17, stage 3 step 2)
+
+House events belong to Home Assistant, so a household's own automations start work with an
+action. It needs only a work key with "The assistant may start work" on. It is not a
+schedule.
+
+| field | |
+|---|---|
+| `config_entry_id` | the work entry; optional when exactly one work entry is set up |
+| `request` | 1 to 1000 characters, as `start_work` |
+| `workflow` | optional, as `start_work` |
+| `satellite` | optional, an `assist_satellite` entity: the room route through that satellite and its area. Without it, the phone route |
+
+- **The same path as the voice tool:** the usable workflows, the default workflow, the
+  day's bound, the task map, `notify`, and every refusal text. The result is delivered by
+  the same ladder and night hold (§6.5), and a phone-only workflow is never spoken.
+- **The device list does not apply:** it keeps work away from voice devices, which anyone in
+  the room can speak to. An automation is written by a Home Assistant administrator, and what it
+  passes is that administrator's choice. A template that copies outside text into `request` (a
+  doorbell transcript, a notification) hands that text to Vornik as work, so don't write one.
+  Results stay untrusted text either way (§6.7). The satellite named is only where the result
+  goes; one with no area, on its entity or its device, sends the result to the phones.
+- **The response** (`SupportsResponse.OPTIONAL`): `{started: bool, result: <the tool's answer>}`.
+  An unconfirmed start (the `delegate` answer was lost) counts as started, since a task may
+  exist and must not be started twice.
+  A refusal does not raise, so the automation carries on. A refusal is logged as a warning when no
+  response was asked for. Wrong input does raise: an unknown or missing entry, or an
+  entry whose work is off, raises `ServiceValidationError`. A satellite that is not an
+  `assist_satellite` fails the action's schema.
+- Registered once in `async_setup`, as Home Assistant expects for integration actions, and
+  described in `services.yaml`.
+
 ## 7. Testing
 
 The rule is **a failing test first**, then the change:

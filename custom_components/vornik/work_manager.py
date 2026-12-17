@@ -191,6 +191,22 @@ class WorkManager:
         from any address; each is acted on only with the bearer token of an open entry."""
         return self.opts.get(CONF_PUSH_URL) == PUSH_EXTERNAL
 
+    async def async_start_from_action(self, request: Any, workflow: Any, satellite: str | None) -> tuple[bool, str]:
+        """§6.8: an automation starts work. No device list; the satellite only picks the room route."""
+        area = None
+        if satellite:
+            ent = er.async_get(self.hass).async_get(satellite)
+            if ent is not None:
+                area = ent.area_id
+                if area is None and ent.device_id:
+                    dev = dr.async_get(self.hass).async_get(ent.device_id)
+                    area = dev.area_id if dev else None
+        answer = await self._start_work(request, workflow, None, where=(area, satellite if area else None))
+        if isinstance(answer, _MaybeStarted):
+            return True, str(answer)
+        _LOGGER.info("work: not started by an action: %s", answer)
+        return False, NOT_STARTED + answer
+
     async def async_start_work(self, request: Any, workflow: Any, device_id: str | None, label: str | None = None) -> str:
         answer = await self._start_work(request, workflow, device_id, label)
         if isinstance(answer, _MaybeStarted):
@@ -198,8 +214,9 @@ class WorkManager:
         _LOGGER.info("work: not started: %s", answer)
         return NOT_STARTED + answer
 
-    async def _start_work(self, request: Any, workflow: Any, device_id: str | None, label: str | None = None) -> str:
-        if not self._device_allowed(device_id):
+    async def _start_work(self, request: Any, workflow: Any, device_id: str | None, label: str | None = None,
+                          where: tuple[str | None, str | None] | None = None) -> str:
+        if where is None and not self._device_allowed(device_id):
             return MSG_NOT_HERE
         text = work.clean_request(request)
         if text is None:
@@ -239,7 +256,7 @@ class WorkManager:
                 self._day, self._count = today, 0
             if self._count >= int(self.opts.get(CONF_TASKS_PER_DAY, work.DAY_BOUND)):
                 return MSG_DAY_BOUND
-            area, sat = self._where(device_id)
+            area, sat = where if where is not None else self._where(device_id)
             phone_only = wid in (self.opts.get(CONF_PHONE_ONLY) or [])
             entry = work.Entry(
                 run_ref=secrets.token_hex(16), label=label or work.label_of(text), workflow=wid,

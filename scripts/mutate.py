@@ -20,6 +20,14 @@ import tempfile
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 C = "custom_components/vornik/"
 MUTANTS = [
+    ("action: satellite kept without an area", C + "work_manager.py", "where=(area, satellite if area else None))", "where=(area, satellite))"),
+    ("action: device list applies", C + "work_manager.py", "        if where is None and not self._device_allowed(device_id):", "        if not self._device_allowed(device_id):"),
+    ("action: satellite ignored", C + "work_manager.py", "where=(area, satellite if area else None))", "where=(None, None))"),
+    ("action: device area not read", C + "work_manager.py", "                    area = dev.area_id if dev else None\n", "                    area = None\n"),
+    ("action: any entity as satellite", C + "__init__.py", 'probatio.Optional("satellite"): cv.entity_domain("assist_satellite"),', 'probatio.Optional("satellite"): cv.string,'),
+    ("action: first entry when several", C + "__init__.py", "        elif len(managers) == 1:\n            [manager] = managers.values()", "        elif managers:\n            manager = next(iter(managers.values()))"),
+    ("action: refusal reported as started", C + "work_manager.py", "        return False, NOT_STARTED + answer", "        return True, NOT_STARTED + answer"),
+    ("action: unknown entry accepted", C + "__init__.py", "            if wanted not in managers:", "            if False:"),
     ("mode L: no re-check under the lock", C + "work_manager.py", "            if e.task_id or e.state not in (work.PENDING, work.UNCONFIRMED):\n                return  # a push", "            if False:\n                return  # a push"),
     ("mode L: clock not restarted", C + "work_manager.py", "e.task_id, e.state, e.clock = found[0], work.RUNNING, _now()", "e.task_id, e.state = found[0], work.RUNNING"),
     ("mode L: malformed rows counted", C + "work_manager.py", "\n                 and isinstance(r.get(\"task_id\"), str) and r[\"task_id\"]]", "]"),
@@ -127,7 +135,8 @@ MUTANTS = [
     ("push refusal silent", C + "work_manager.py", 'if answer.get("push") not in (None, "registered"):', "if False:"),
     ("refusal not marked", C + "work_manager.py", "        return NOT_STARTED + answer\n", "        return answer\n"),
     ("unconfirmed marked not started", C + "work_manager.py", "            return _MaybeStarted(MSG_UNCONFIRMED)", "            return MSG_UNCONFIRMED"),
-    ("verdict from wording", C + "work_manager.py", "        if isinstance(answer, _MaybeStarted):", "        if answer.startswith(STARTED) or answer == MSG_UNCONFIRMED:"),
+    ("verdict from wording", C + "work_manager.py", "        if isinstance(answer, _MaybeStarted):\n            return str(answer)\n", "        if answer.startswith(STARTED) or answer == MSG_UNCONFIRMED:\n            return str(answer)\n"),
+    ("action: verdict from wording", C + "work_manager.py", "        if isinstance(answer, _MaybeStarted):\n            return True, str(answer)", "        if answer.startswith(STARTED):\n            return True, str(answer)"),
     ("wrapper kept for people", C + "work.py", "    clean = unwrap if for_people else str.strip", "    clean = str.strip"),
     ("wrapper stripped for the model", C + "work.py", "for_people: bool = False", "for_people: bool = True"),
     ("phone shows the tags", C + "work_manager.py", "        _, text = work.result_text(res, for_people=True)", "        _, text = work.result_text(res)"),

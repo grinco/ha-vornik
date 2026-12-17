@@ -1,0 +1,22 @@
+start_work:
+  fields:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: vornik
+    request:
+      required: true
+      example: "Check whether the pharmacy on the corner is open tonight"
+      selector:
+        text:
+          multiline: true
+    workflow:
+      required: false
+      selector:
+        text:
+    satellite:
+      required: false
+      selector:
+        entity:
+          domain: assist_satellite
