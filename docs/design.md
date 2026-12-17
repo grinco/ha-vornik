@@ -57,7 +57,8 @@ The address may be given as a bare host; the integration completes it to the com
   tools and the project it saw.
 - **An agent-admin key** (stage 3) is **not recognised yet: 0.3.6 sorts it as a work key.** When
   stage 3 is built, setup tests for it first, by `define_workflow` in `tools/list`. With its
-  option off (§8.2) it registers no API and raises no repair issue, as a work key does.
+  option on (§8.2) it registers only the schedules API, never the work API; with it off it
+  registers no API and raises no repair issue, as a work key does.
 
 The project check stops a key with memory scopes on the wrong project from pointing recall at
 it. A failed `tools/list` or `whoami` leaves the entry to retry setup.
@@ -582,9 +583,9 @@ connection failing) come the other way: §8.5.
 
 **Waiting on Vornik (§8.9 item 4); do not build from this section yet.** Two parts are superseded
 by §8.10: "What runs" (the key cannot reach the work key's workflows) and the `run` event in "A
-run's result" (a schedule pushes its own runs). What Home Assistant does with that push (which
-entry receives it, how a run finds its schedule, and its bearer) is undecided, and is designed
-once EaseIT-cz/vornik-enterprise#1155 has shipped.
+run's result" (a schedule pushes its own runs, and the push names the workflow id). Which entry
+receives that push, and with what bearer, is undecided, and is designed once
+EaseIT-cz/vornik-enterprise#1155 has shipped.
 
 The model never writes a workflow. `schedule_work` takes the same `request` as `start_work`,
 plus `when` in words. The integration builds the definition from a fixed template:
@@ -667,9 +668,11 @@ a bearer.
 - **Anyone in the room can ask for a schedule.** The phone approval is the control: nothing
   recurs until the operator approves it there. The device filter (§6.2) applies to the
   schedule tools too.
-- **No free-form definitions:** the model supplies a request and words for the time. The
-  workflow, its tools and its egress are a copy of one the work key may already start.
-  Writing workflows are never copied.
+- **No free-form definitions:** the model supplies a request and words for the time. It never
+  writes a workflow, and a schedule never runs a writing one. This section first rested on the
+  workflow being a copy of one the work key may start, which is not possible (§8.10). What the
+  schedule may run, its tools and its egress are designed again, and this section reviewed
+  again, once EaseIT-cz/vornik-enterprise#1155 has shipped.
 - **Results stay untrusted text** (§6.7): a scheduled run's result takes the same three paths.
 - **Recurring cost:** bounded by Vornik's project and namespace caps. The integration adds
   `schedules_max` (default 5) per entry.
@@ -707,8 +710,8 @@ nothing that writes. A test that fails on 0.3.6 comes first.
 
 A real agent-admin key (namespace `homeassistant`, client kind `homeassistant`, daemon
 2026.12.3-156) was probed with `tools/list` and two reads. Nothing was created. The statements
-below come from the tools' own descriptions and those two answers, except three read in Vornik's
-source and not observed: removing a workflow applies at once, without an approval; a change that
+below come from the tools' own descriptions and those two answers, except four read in Vornik's
+source and not observed: the body of a scheduled run's push; removing a workflow applies at once, without an approval; a change that
 applies at once has no `request_id`; and `request_credential` refuses a name that only a
 subscription uses. What they show, against §8.2 to §8.5:
 
@@ -726,8 +729,9 @@ subscription uses. What they show, against §8.2 to §8.5:
   schedule, its time zone, its inputs and any change. There is no separate schedule object.
   `remove {kind: workflow}` stops it.
 - **A schedule pushes its own runs:** `schedule.notify {url, credential?}` POSTs each run's id
-  and state when it ends, needs input or waits for an approval, and names the workflow, like
-  `delegate`'s `notify`. **This replaces §8.3's "run events from the subscription".** A
+  and state when it ends, needs input or waits for an approval, like `delegate`'s
+  `notify`. The body is `{task_id, state, checkpoint_id?, schedule}`, and `schedule` is the
+  **workflow id**, so a run finds its entry in the schedule map (§8.3) by workflow id. **This replaces §8.3's "run events from the subscription".** A
   scheduled run reaches Home Assistant by the same kind of push as stage 2 work. Run ids are
   also in `list_my_setup` (`recent_runs`).
 - **`subscribe {url, kinds, credential?}`:** kinds `approval`, `action`, `run`, `inbox`,
@@ -736,11 +740,12 @@ subscription uses. What they show, against §8.2 to §8.5:
   after 7 days offline. A new URL or credential is approved on the phone; changing only `kinds`
   applies at once.
 - **How an approval finds its schedule:** `define_workflow` answers `{change_id, effect,
-  request_id, approval_url, reason, sentence}`, where `effect` is `applied`, `awaiting_approval` or `refused`. With
-  `awaiting_approval`, `request_id` names the approval request, and the matching `approval`
-  event carries the same value as its `subject_id`. It is not the workflow id. So the schedule
-  map (§8.3) stores the `request_id` of each `define_workflow` answer, and the `approval`
-  handler (§8.5) finds the entry by it. A change that applies at once has no `request_id`;
+  request_id, approval_url, reason, sentence}`, where `effect` is `applied`,
+  `awaiting_approval` or `refused`. With `awaiting_approval`, `request_id` names the approval request, and the matching `approval`
+  event carries the same value as its `subject_id`. It is not the workflow id. So each
+  schedule map entry (§8.3) keeps both: the workflow id, which finds it for a run, and the
+  `request_id` of its latest `define_workflow` answer, which finds it for an `approval` event
+  (§8.5). A change that applies at once has no `request_id`;
   removing a workflow is such a change.
 - **The bearer is optional, and §8.5's paste is harder than written:** `credential` names a
   namespace credential, but `request_credential` asks only for a credential that a server of a
