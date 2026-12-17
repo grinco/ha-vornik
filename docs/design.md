@@ -26,7 +26,7 @@ that can build more of it.
 |---|---|---|---|---|
 | 1 Memory (built, 0.2) | recall, remember and correct notes | companion memory tools | a memory-only key on the household's memory project | none: notes are stored unverified |
 | 2 Delegate (built, 0.3) | hand a request to a workflow and hear the result | `catalog`, `delegate` with `notify`, `status`, `result`, `cancel` | a work key (ordinary or broker) on a work project | the key's workflow list and budget, set in Vornik |
-| 3 Build (outline, §8) | propose workflows, schedules, connections and projects | Vornik's agent-admin verbs | an agent-admin key | every widening change is approved on the operator's paired phone, by Vornik |
+| 3 Schedules (draft, §8) | recurring work on Vornik's schedules; a one-off at a time and house events through stage 2 | Vornik's agent-admin verbs (`define_workflow`, `subscribe`) | an agent-admin key | every schedule and every change to one is approved on the operator's paired phone, by Vornik |
 
 **One config entry holds one key.** A memory key's entry registers "Vornik memory". A work key's
 entry registers "Vornik work", but only when its option "The assistant may start work"
@@ -540,22 +540,138 @@ The rule is **a failing test first**, then the change:
   on the same branch. **Releases** come from a `v*` tag: the Release workflow publishes only
   if CI succeeded on the tagged commit, and does not repeat the checks.
 
-## 8. Stage 3: build (outline, not designed)
+## 8. Stage 3: scheduled and event-driven work (designed, 2026-12-17; not built)
 
-**The key:** an agent-admin key. Its verbs are `define_workflow` (with a `schedule`, at most
-hourly), `add_api`, `add_mcp_server`, `request_credential`, `set_budget` and `install_recipe`.
-Every widening change is approved on the operator's paired phone, by Vornik.
+Designed for #12, with the operator's decisions in §8.8. Nothing here is built. It rests on Vornik 2026.12.4 as documented at
+docs.vornik.io on 2026-12-17, and on a live 2026.12.3-156 daemon. Statements marked
+**(undocumented)** must be checked against `describe_installation` on a real agent-admin key
+before anything is built.
 
-**The cadence:** recurring work runs on Vornik's schedules, and the integration only delivers.
-It needs from Vornik:
+### 8.1 Three kinds of "later", three owners
 
-- a push on `input-required`, a way to answer a waiting task (the tool
-  `answer_work`), and a push for scheduled runs;
-- event subscriptions for approvals, write actions, inbox items, scheduled runs and
-  connection state.
+| what the person says | owner | key | why |
+|---|---|---|---|
+| "every weekday at seven, tell me the news" (recurring) | Vornik's schedule | agent-admin | Vornik owns the cadence (operator, 2026-12-14): it runs while Home Assistant is down, and the phone approves it |
+| "at six tonight, find me a restaurant" (one-off) | the integration's own timer, then `start_work` | the stage 2 work key | Vornik offers an agent-admin key no one-off: reminders are made only from Vornik's chat (`set_reminder`), and a schedule is cron (5 fields, no year) with each definition approved on the phone |
+| "when the doorbell rings at night, …" (a house event) | a Home Assistant automation calling the action `vornik.start_work` | the stage 2 work key | house events live in Home Assistant; inbound webhooks that start a Vornik workflow are undocumented |
 
-**The open question:** a one-off at a given time ("at six tonight"). It needs either a Home
-Assistant timer that calls `start_work`, or a Vornik feature.
+Events that happen **in Vornik** (an approval waiting, a write proposed, an inbox item, a
+connection failing) come the other way: §8.5.
+
+### 8.2 The key and the entry
+
+- **A third kind of entry:** an agent-admin key (`vornikctl agent connect generic --print`),
+  recognised by the agent-admin tools (`define_workflow`, `subscribe`, `list_my_setup`). It
+  registers the LLM API "Vornik schedules" only when its option "The assistant may set up
+  schedules" is on. Off by default, like stage 2.
+- **Scope:** the key's namespace. Every project it creates draws on Vornik's own caps:
+  `agent_admin.default_project_budget_usd` (default 2 USD a month) and
+  `namespace_budget_usd` (default 10). Raising either is a phone approval.
+- **Delivery reuses stage 2:** the same options (phones, night entity, devices, phone-only) and
+  the same delivery ladder and night hold (§6.5). The schedule entry links a work entry for
+  its phones and night entity, so they are set once.
+
+### 8.3 Recurring work: `schedule_work`, `list_schedules`, `stop_schedule`
+
+The model never writes a workflow. `schedule_work` takes the same `request` as `start_work`,
+plus `when` in words. The integration builds the definition from a fixed template:
+
+- **What runs:** a copy of one workflow the work key's `catalog` offers (the same choice as
+  `start_work`, writing workflows excluded), with the request as its fixed `inputs`.
+- **When:** the integration turns `when` into a 5-field cron and Home Assistant's IANA time
+  zone. A phrase it cannot turn into cron, more often than hourly, or one-off, is refused with
+  "Not scheduled:" and the reason. It never guesses: "every morning" asks for a time.
+- **Where the result goes:** fixed when the schedule is made, as in stage 2. The asking device's
+  room, else the phones. A schedule made by typing goes to the phones.
+- **Vornik then asks the operator's phone,** showing the schedule in words with its time zone
+  and inputs. The tool answers "Asked: <label> every <words>. It starts once you approve it on
+  your phone." It never says "Scheduled" before the approval event (§8.5).
+- **Changing a schedule is a new approval** (Vornik). `stop_schedule` removes it.
+  **(undocumented)** How removal works, and whether it needs an approval.
+- **The integration keeps a schedule map,** like the task map: workflow id, label, words,
+  cron, route, state (`asked`, `active`, `rejected`, `stopped`). Vornik is authoritative.
+  `list_my_setup` is read at start-up and every hour, and the map follows it.
+
+**A run's result:** each run is a task in the schedule's project. Its `run` event (§8.5) names
+the task. The integration reads `result`, finds the schedule by the result's `workflow` (each
+schedule is its own workflow, so the id is unique), and delivers it through the stage 2
+ladder. A run that needs input or an approval is told to the phones once; a broker run
+cannot be answered by voice, because Vornik's `reply` does not take broker tasks. A run missed
+while Vornik was down is skipped, not made up (Vornik).
+
+### 8.4 One-off at a time: the integration's timer
+
+**Built (2026-12-17, #32): see §6.9, which supersedes this section.** As built, `at` is an ISO
+local date and time the model writes, not words.
+
+- `start_work` gains `at` (optional, words). The integration resolves it to a local time
+  between 2 minutes and 7 days ahead, else "Not started:".
+- The entry is written as `scheduled` with `due`, and the day's count is taken **at the start
+  time, not now**. `delegate` is called at `due` exactly as `start_work` calls it today.
+- **Persisted** in the task map, so a restart keeps it. A start-up after `due` starts it at
+  once if it is less than 1 hour late; otherwise it is dropped and the phones are told.
+- `cancel_work` cancels a `scheduled` entry without calling Vornik.
+- This is the narrow exception to "Vornik owns the cadence": one run, at most 7 days ahead,
+  and no recurrence. Recurring work never uses it.
+
+### 8.5 Events from Vornik: one subscription
+
+- At setup the integration calls `subscribe {url, credential, kinds: [run, approval]}`. The URL is the entry's webhook (§6.6 rules).
+- **The bearer token:** Vornik refuses a token value. It takes a credential **name**, whose value
+  the operator enters on the paired phone (`request_credential`). Setup therefore shows the
+  generated token once, in a Home Assistant repair issue, and asks the operator to paste it
+  when the phone asks for the credential. Nothing arrives until Vornik's approval of the
+  subscription. **(undocumented)** `request_credential`'s arguments.
+- **Payload:** `{event_id, kind, state, subject_id, project_id?}`. Deduplicated by `event_id`;
+  at least once and in order. A `gap` event (`events_lost`) triggers a full `list_my_setup`
+  and `list` read.
+- **What each kind does:** `run` → the read in §8.3. `approval` → a schedule's map entry moves
+  to `active` or `rejected`, and the asker's route hears it once ("The <label> schedule is
+  approved.").
+- **Later (operator, 2026-12-17):** `action` and `connection` as a Home Assistant event
+  `vornik_event` on the bus (ids and states only, no text from Vornik), and `inbox`. Adding a
+  kind later changes only `kinds`, which Vornik applies without a new approval.
+
+### 8.6 House events: the action `vornik.start_work`
+
+**Built (2026-12-17, #31): see §6.8, which supersedes this section.** As built, an optional
+`satellite` picks the room route, and without one the result goes to the phones.
+
+- An action with `request`, `workflow` (optional) and `route` (`phone`, or a satellite
+  entity). It goes through the same refusals, the day's bound and the task map as the voice
+  tool, and answers with a response (`started`, or the refusal text).
+- It needs only a stage 2 work key: an automation starting one task is not a schedule.
+- The automation is the household's. The integration adds no triggers of its own.
+
+### 8.7 Safety
+
+- **Anyone in the room can ask for a schedule.** The phone approval is the control: nothing
+  recurs until the operator approves it there. The device filter (§6.2) applies to the
+  schedule tools too.
+- **No free-form definitions:** the model supplies a request and words for the time. The
+  workflow, its tools and its egress are a copy of one the work key may already start.
+  Writing workflows are never copied.
+- **Results stay untrusted text** (§6.7): a scheduled run's result takes the same three paths.
+- **Recurring cost:** bounded by Vornik's project and namespace caps. The integration adds
+  `schedules_max` (default 5) per entry.
+- **The token in the repair issue** is shown only to Home Assistant admins, and dismissed once
+  the subscription is active.
+
+### 8.8 Decided (operator, 2026-12-17)
+
+1. **One-off:** the integration's own timer (§8.4), not a Vornik feature.
+2. **`schedules_max`:** 5 per entry.
+3. **The credential paste** (§8.5) once per entry, on the phone, is acceptable.
+4. **Events from Vornik on the bus** (`action`, `connection`, `inbox`): later. The subscription
+   starts with `run` and `approval`.
+
+### 8.9 Order of work
+
+1. Probe a real agent-admin key: `describe_installation`, the `define_workflow`,
+   `request_credential` and removal arguments. Amend this section.
+2. `vornik.start_work` action (§8.6): **done**, #31 (§6.8).
+3. One-off `at` (§8.4): **done**, #32 (§6.9).
+4. The subscription (§8.5), then recurring schedules (§8.3).
 
 ## 9. Vornik dependencies
 
@@ -569,8 +685,10 @@ ships it.
 | `list` filtered by `task_type` (shipped 2026.12.4) | stage 2, mode L (#8): built |
 | an OAuth redirect preset for Home Assistant | easier OAuth sign-in |
 | narrow OAuth keys to the tools their scopes need | OAuth keys without the extra tools |
-| input-required push, answering a waiting task, scheduled-run pushes | `answer_work` (#9); stage 3 (#12) |
-| event subscriptions | stage 3 (#12) |
+| input-required push, answering a waiting task, scheduled-run pushes (shipped 2026.12.4; `reply` not for broker tasks) | `answer_work` (#9); stage 3 (#12) |
+| event subscriptions (shipped 2026.12.4, agent-admin keys only) | stage 3 (#12), §8.5 |
+| a one-off run at a given time for an agent-admin key | stage 3 could drop the integration's timer (§8.4) |
+| a subscription credential the integration can set without a phone paste | stage 3 setup (§8.5) |
 
 ## 10. Decided, so do not reopen without new evidence
 
