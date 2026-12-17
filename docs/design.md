@@ -575,7 +575,8 @@ connection failing) come the other way: §8.5.
   `namespace_budget_usd` (default 10). Raising either is a phone approval.
 - **Delivery reuses stage 2:** the same options (phones, night entity, devices, phone-only) and
   the same delivery ladder and night hold (§6.5). The schedule entry links a work entry for
-  its phones and night entity, so they are set once.
+  its phones and night entity, so they are set once. The push address is the exception: it must
+  be Home Assistant's external URL, never `internal` (§6.6, §8.10).
 
 ### 8.3 Recurring work: `schedule_work`, `list_schedules`, `stop_schedule`
 
@@ -643,9 +644,9 @@ a bearer.
 - **Payload:** `{event_id, kind, state, subject_id, project_id?}`. Deduplicated by `event_id`;
   at least once and in order. A `gap` event (`events_lost`) triggers a full `list_my_setup`
   and `list` read.
-- **What each kind does:** `run` → the read in §8.3. `approval` → a schedule's map entry moves
-  to `active` or `rejected`, and the asker's route hears it once ("The <label> schedule is
-  approved.").
+- **What each kind does:** `run` → the read in §8.3. `approval` → a schedule's map entry, found by
+  `request_id` (§8.10), moves to `active` or `rejected`, and the asker's route hears it once
+  ("The <label> schedule is approved.").
 - **Later (operator, 2026-12-17):** `action` and `connection` as a Home Assistant event
   `vornik_event` on the bus (ids and states only, no text from Vornik), and `inbox`. Adding a
   kind later changes only `kinds`, which Vornik applies without a new approval.
@@ -714,8 +715,8 @@ subscription uses. What they show, against §8.2 to §8.5:
 - **The key:** 30 tools, among them `define_workflow`, `show_workflow`, `remove`,
   `list_my_setup`, `request_credential`, `subscribe`, `unsubscribe`, `delegate`, `result`,
   `status`, `catalog` and `list`, and not `recall`. `whoami` answers
-  `{project_id: "homeassistant--home", broker: true, client_kind}`. The namespace starts with one home project and a budget of 2 USD a month
-  (ceiling 10).
+  `{project_id: "homeassistant--home", broker: true, client_kind}`. The
+  namespace starts with one home project and a budget of 2 USD a month (ceiling 10).
 - **0.3.6 takes it for a work key:** it is offered `delegate`, `status`, `result` and `catalog`
   and not `recall`, which is the setup check's whole test for a work key (§2). With
   `work_enabled` on, setup would register the work API on it. Until setup recognises this kind
@@ -733,18 +734,23 @@ subscription uses. What they show, against §8.2 to §8.5:
   `credential` and `connection`. Body `{event_id, kind, state, subject_id, project_id?}` holds ids
   and closed states only. Delivery is at least once and in order; `gap` with `events_lost`
   after 7 days offline. A new URL or credential is approved on the phone; changing only `kinds`
-  applies at once. An answer of `awaiting_approval` carries a `request_id`, the
-  `subject_id` of the matching `approval` event. It is not the workflow id, so the schedule map
-  (§8.3) must store the `request_id` of each `define_workflow` answer and find the entry by it.
-  A change that applies at once has none; removing a workflow is one.
+  applies at once.
+- **How an approval finds its schedule:** `define_workflow` answers `{change_id, effect,
+  request_id, approval_url, reason, sentence}`, where `effect` is `applied`, `awaiting_approval` or `refused`. With
+  `awaiting_approval`, `request_id` names the approval request, and the matching `approval`
+  event carries the same value as its `subject_id`. It is not the workflow id. So the schedule
+  map (§8.3) stores the `request_id` of each `define_workflow` answer, and the `approval`
+  handler (§8.5) finds the entry by it. A change that applies at once has no `request_id`;
+  removing a workflow is such a change.
 - **The bearer is optional, and §8.5's paste is harder than written:** `credential` names a
   namespace credential, but `request_credential` asks only for a credential that a server of a
-  project already names ("add the server first"). It refuses a name
-  that only a subscription uses. A bare secret for a webhook bearer has no
-  documented path. Without a credential, pushes carry no bearer.
+  project already names ("add the server first"). It refuses a name that only a
+  subscription uses. A bare secret for a webhook bearer has no documented path. Without a
+  credential, pushes carry no bearer.
 - **A private push address** must be in the home project's `companion_push.allowed_cidrs`, and
-  no agent-admin tool sets that list. Home Assistant's external URL, which stage 2 already uses,
-  needs nothing.
+  no agent-admin tool sets that list. So this entry has no `internal` push address (§6.6). Home
+  Assistant's external URL, which stage 2 already uses, needs nothing, and nothing is asked of
+  Vornik here.
 - **A schedule cannot run the work key's workflows.** The key "touches nothing outside namespace
   `homeassistant`". Its projects' roles get workspace built-ins only (`current_time`,
   `file_*`, `grep`, `document_render`, `query_api` once an API is approved): no web access.
@@ -775,7 +781,7 @@ ships it.
 | a broker key proposing a phone-approved schedule for a workflow it may delegate (EaseIT-cz/vornik-enterprise#1155) | recurring schedules (§8.3) |
 | `request_credential` accepting the credential a subscription names (EaseIT-cz/vornik-enterprise#1154) | the subscription (§8.5) |
 | a one-off run at a given time for an agent-admin key | stage 3 could drop the integration's timer (§8.4) |
-| a subscription credential the integration can set without a phone paste | stage 3 setup (§8.5) |
+| a subscription credential the integration can set itself, with no phone paste (beyond EaseIT-cz/vornik-enterprise#1154, which only makes the paste possible) | an easier stage 3 setup (§8.5); not required |
 
 ## 10. Decided, so do not reopen without new evidence
 
