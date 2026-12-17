@@ -540,9 +540,9 @@ The rule is **a failing test first**, then the change:
   on the same branch. **Releases** come from a `v*` tag: the Release workflow publishes only
   if CI succeeded on the tagged commit, and does not repeat the checks.
 
-## 8. Stage 3: scheduled and event-driven work (draft, 2026-12-17)
+## 8. Stage 3: scheduled and event-driven work (designed, 2026-12-17; not built)
 
-Draft for review (#12). Nothing here is built. It rests on Vornik 2026.12.4 as documented at
+Designed for #12, with the operator's decisions in §8.8. Nothing here is built. It rests on Vornik 2026.12.4 as documented at
 docs.vornik.io on 2026-12-17, and on a live 2026.12.3-156 daemon. Statements marked
 **(undocumented)** must be checked against `describe_installation` on a real agent-admin key
 before anything is built.
@@ -613,8 +613,7 @@ while Vornik was down is skipped, not made up (Vornik).
 
 ### 8.5 Events from Vornik: one subscription
 
-- At setup the integration calls `subscribe {url, credential, kinds: [run, approval, action,
-  connection]}`. The URL is the entry's webhook (§6.6 rules).
+- At setup the integration calls `subscribe {url, credential, kinds: [run, approval]}`. The URL is the entry's webhook (§6.6 rules).
 - **The bearer token:** Vornik refuses a token value. It takes a credential **name**, whose value
   the operator enters on the paired phone (`request_credential`). Setup therefore shows the
   generated token once, in a Home Assistant repair issue, and asks the operator to paste it
@@ -625,10 +624,10 @@ while Vornik was down is skipped, not made up (Vornik).
   and `list` read.
 - **What each kind does:** `run` → the read in §8.3. `approval` → a schedule's map entry moves
   to `active` or `rejected`, and the asker's route hears it once ("The <label> schedule is
-  approved."). `action` and `connection` → a Home Assistant event `vornik_event` on the bus,
-  `{kind, state, subject_id, project_id}`, for the household's own automations (a connection
-  failing, a write waiting). No text from Vornik goes on the bus: ids and states only.
-- `inbox` is left out until a household needs it.
+  approved.").
+- **Later (operator, 2026-12-17):** `action` and `connection` as a Home Assistant event
+  `vornik_event` on the bus (ids and states only, no text from Vornik), and `inbox`. Adding a
+  kind later changes only `kinds`, which Vornik applies without a new approval.
 
 ### 8.6 House events: the action `vornik.start_work`
 
@@ -652,14 +651,13 @@ while Vornik was down is skipped, not made up (Vornik).
 - **The token in the repair issue** is shown only to Home Assistant admins, and dismissed once
   the subscription is active.
 
-### 8.8 Open questions for the operator
+### 8.8 Decided (operator, 2026-12-17)
 
-1. One-off by the integration's timer (§8.4), or wait for a Vornik feature?
-2. `schedules_max` default 5?
-3. The credential paste step (§8.5) is manual once per entry. Acceptable, or ask Vornik for a
-   subscription credential the integration can set itself?
-4. `vornik_event` on the bus for `action` and `connection`: wanted now, or later?
-5. Drop `inbox` for now?
+1. **One-off:** the integration's own timer (§8.4), not a Vornik feature.
+2. **`schedules_max`:** 5 per entry.
+3. **The credential paste** (§8.5) once per entry, on the phone, is acceptable.
+4. **Events from Vornik on the bus** (`action`, `connection`, `inbox`): later. The subscription
+   starts with `run` and `approval`.
 
 ### 8.9 Order of work
 
