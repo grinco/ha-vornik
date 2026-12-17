@@ -558,7 +558,7 @@ EaseIT-cz/vornik-enterprise#1154 (§8.9, items 4 and 5), they are designed again
 reviewed again, starting from what §8.10 found. Still to be decided then: which key and entry
 propose a schedule, which webhook receives a scheduled run's push and with what bearer (the stage
 2 webhook drops a push without one, §6.6), how a lost push is recovered, and when each state of
-the schedule map is written.
+the schedule map is written and its stored `request_id` dropped.
 
 ### 8.1 Three kinds of "later", three owners
 
@@ -642,15 +642,15 @@ local date and time the model writes, not words.
 
 ### 8.5 Events from Vornik: one subscription
 
-**After schedules (§8.9 item 5), and superseded in two parts by §8.10.** `run` is dropped from
+**After schedules (§8.9 item 5), and superseded by §8.10 in two parts, `kinds` and the credential.** `run` is dropped from
 `kinds`, which starts as `[approval]` (§8.8 item 4). The credential paste below has no path
 today: Vornik refuses to ask for a credential that only a subscription names. The subscription
 waits for that to change in Vornik (EaseIT-cz/vornik-enterprise#1154); it is not built without
 a bearer.
 
 - At setup the integration calls `subscribe {url, credential, kinds: [approval]}`. **Not
-  possible yet:** `credential` is required here, and Vornik has no way to enter it until
-  EaseIT-cz/vornik-enterprise#1154 ships. The URL is the entry's webhook (§6.6 rules).
+  possible yet:** Vornik makes `credential` optional, but this design requires it, and Vornik has
+  no way to enter it until EaseIT-cz/vornik-enterprise#1154 ships. The URL is the entry's webhook (§6.6 rules).
 - **The bearer token: not possible yet (EaseIT-cz/vornik-enterprise#1154).** Vornik refuses a token value. It takes a credential **name**, whose value
   the operator enters on the paired phone (`request_credential`). Setup therefore shows the
   generated token once, in a Home Assistant repair issue, and asks the operator to paste it
@@ -753,8 +753,9 @@ What the probe shows, against §8.2 to §8.5:
   `notify`. The body (read in source, not observed) is
   `{task_id, state, checkpoint_id?, schedule}`, and `schedule` is the
   **workflow id**, so a run finds its entry in the schedule map (§8.3) by workflow id.
-  **This replaces the subscription's `run` events.** A scheduled run reaches Home
-  Assistant by the same kind of push as stage 2 work. Run ids are
+  **This replaces the subscription's `run` events.** A scheduled run is pushed
+  the way stage 2 work is. The stage 2 webhook drops a push without a bearer (§6.6), so how it
+  reaches Home Assistant is still to be decided (§8). Run ids are
   also in `list_my_setup` (`recent_runs`).
 - **`subscribe {url, kinds, credential?}`:** kinds `approval`, `action`, `run`, `inbox`,
   `credential` and `connection`. Body `{event_id, kind, state, subject_id, project_id?}` holds ids
