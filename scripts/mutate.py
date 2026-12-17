@@ -135,7 +135,7 @@ MUTANTS = [
      "            st = {\"status\": \"AWAITING_INPUT\"}"),
     ("renotice repeated", C + "work_manager.py", "and not e.renoticed and (", "and ("),
     ("waiting not told", C + "work_manager.py", "await self._phone(e.label, f\"The {e.label} is waiting for you in Vornik.\")", "pass"),
-    ("status read every tick", C + "work_manager.py", "now - e.last_status >= work.STATUS_EVERY", "True"),
+    ("status read every tick", C + "work_manager.py", "            e.last_status is None or now - e.last_status >= work.STATUS_EVERY\n", "            True\n"),
     ("night ignored", C + "work_manager.py", "if self._night() and e.deliver == \"room\" and", "if False and"),
     ("fresh result held", C + "work_manager.py", " and _now() - e.started > work.FRESH:", ":"),
     ("fresh window ignored at night", C + "work.py", "FRESH = 15 * 60.0", "FRESH = 0.0"),
