@@ -25,6 +25,7 @@ UNCONFIRMED_FINAL = 24 * 3600.0
 WAITING_RENOTICE = 72 * 3600.0
 DROP = 30 * 24 * 3600.0
 STATUS_EVERY = 300.0  # a backstop for a lost push (operator, 2026-12-14)
+LOOKUP_AFTER = 120.0  # mode L (#8): first `list {task_type}` for an entry with no task id
 MORNING = time(9, 0)  # local wall-clock hour a held result goes to the phones; see release_at
 NOON = time(12, 0)  # a hold that begins before this is released at 09:00 the same day; see release_at
 FRESH = 15 * 60.0  # a task that finishes within this many seconds of `started` (the request) is not held (operator, 2026-12-14)

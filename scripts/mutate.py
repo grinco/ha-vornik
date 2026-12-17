@@ -20,6 +20,14 @@ import tempfile
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 C = "custom_components/vornik/"
 MUTANTS = [
+    ("mode L: no lookup", C + "work_manager.py", "            await self._look_up(e)\n", "            pass\n"),
+    ("mode L: any task type adopted", C + "work_manager.py", 'and r.get("task_type") == e.run_ref]', "]"),
+    ("mode L: lookup every minute", C + "work_manager.py", "and age >= work.LOOKUP_AFTER and (e.last_status is None or now - e.last_status >= work.STATUS_EVERY)):", "and age >= work.LOOKUP_AFTER):"),
+    ("mode L: lookup at once", C + "work.py", "LOOKUP_AFTER = 120.0", "LOOKUP_AFTER = 0.0"),
+    ("mode L: unconfirmed not looked up", C + "work_manager.py", "e.state in (work.PENDING, work.UNCONFIRMED)\n                and age", "e.state == work.PENDING\n                and age"),
+    ("mode L: not late", C + "work_manager.py", "            e.late = e.state == work.UNCONFIRMED\n            e.task_id, e.state, e.clock", "            e.task_id, e.state, e.clock"),
+    ("mode L: without list", C + "__init__.py", 'can_list="list" in tools', "can_list=True"),
+    ("mode L: errors propagate", C + "work_manager.py", "except Exception as err:  # noqa: BLE001 - a failed lookup changes nothing", "except ValueError as err:  # noqa: BLE001 - a failed lookup changes nothing"),
     ("ttl not sent", C + "memory_api.py", '"ttl_days": memory.TTL_DAYS', '"ttl_days": 30'),
     ("ttl constant wrong", C + "memory.py", "TTL_DAYS = 3650", "TTL_DAYS = 365"),
     ("timeout 5 s", C + "memory.py", "TIMEOUT = 4.0", "TIMEOUT = 5.0"),

@@ -29,8 +29,8 @@ PHONE = "mobile_app_test_phone"
 class FakeWork(FakeVornik):
     """A work key: catalog, delegate, status, result, cancel."""
 
-    def __init__(self, broker: bool = False) -> None:
-        super().__init__(WORK_TOOLS)
+    def __init__(self, broker: bool = False, tools: list[str] | None = None) -> None:
+        super().__init__(tools or WORK_TOOLS)
         self.project = "household-broker"
         self.broker = broker
         self.workflows: list[dict[str, Any]] = [
@@ -43,6 +43,9 @@ class FakeWork(FakeVornik):
         self.results: dict[str, dict[str, Any]] = {}
         self.result_delay = 0.0
         self.push = "registered"
+        self.lose_answer = False  # delegate creates the task, then its answer is lost (mode L, #8)
+        self.task_types: dict[str, str] = {}  # task id -> task_type
+        self.ignores_task_type = False  # a daemon older than companion-list-task-type
 
     async def call(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         if name == "whoami":
@@ -59,7 +62,16 @@ class FakeWork(FakeVornik):
             self.next_task += 1
             tid = f"task_{self.next_task}"
             self.status_of[tid] = "QUEUED"
+            self.task_types[tid] = args.get("task_type") or args.get("workflow", "")
+            if self.lose_answer:
+                raise VornikError("connection reset")
             return {"task_id": tid, "status": "QUEUED", "push": self.push}
+        if name == "list":
+            want = None if self.ignores_task_type else args.get("task_type")
+            rows = [{"task_id": t, "task_type": tt, "status": self.status_of.get(t, "RUNNING"),
+                     "workflow": "deep-research", "created_at": "2026-12-17T09:00:00Z"}
+                    for t, tt in reversed(self.task_types.items()) if want is None or tt == want]
+            return {"project": None, "scope": "key", "tasks": rows, "total": len(rows), "truncated": False}
         if name == "status":
             return {"task_id": args["task_id"], "status": self.status_of.get(args["task_id"], "RUNNING")}
         if name == "result":
@@ -365,6 +377,103 @@ async def test_lost_delegate_answer_starts_nothing_twice(hass: HomeAssistant, ho
     assert e.state == "unconfirmed"
     assert len(house["phone"]) == 1 and "couldn't confirm" in house["phone"][0].data["message"]
     assert not [n for n, _ in fake.calls if n == "cancel"]
+
+
+def _lookups(fake) -> list[dict[str, Any]]:
+    return [a for n, a in fake.calls if n == "list"]
+
+
+async def test_lost_delegate_answer_is_found_by_its_task_type(hass: HomeAssistant, house, freezer) -> None:
+    # #8 mode L: the task exists, the delegate answer and the push are both lost.
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    fake.lose_answer = True
+    assert (await _start(hass, entry)).startswith("I couldn't confirm")
+    [e] = _mgr(entry).entries.values()
+    assert e.state == "pending" and e.task_id is None
+    freezer.tick(timedelta(seconds=110))
+    await _mgr(entry).async_tick()
+    assert _lookups(fake) == []  # not before LOOKUP_AFTER
+    freezer.tick(timedelta(seconds=15))
+    await _mgr(entry).async_tick()
+    assert _lookups(fake) == [{"task_type": e.run_ref}]
+    assert e.state == "running" and e.task_id == "task_1" and not e.late
+    fake.finish("task_1")
+    freezer.tick(timedelta(minutes=5, seconds=1))
+    await _mgr(entry).async_tick()
+    assert e.state == "delivered" and len(house["announce"]) == 1
+    assert len(fake.delegations()) == 1
+
+
+async def test_unconfirmed_entry_found_later_is_delivered_late(hass: HomeAssistant, house, freezer) -> None:
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    fake.fail_on["delegate"] = VornikError("reset")  # no task: every lookup is empty
+    await _start(hass, entry)
+    [e] = _mgr(entry).entries.values()
+    freezer.tick(timedelta(hours=6, minutes=1))
+    await _mgr(entry).async_tick()
+    assert e.state == "unconfirmed"
+    # The task turns up (Vornik was slow to create it): the next lookup adopts it.
+    fake.task_types["task_9"] = e.run_ref
+    fake.finish("task_9")
+    freezer.tick(timedelta(minutes=5, seconds=1))
+    await _mgr(entry).async_tick()
+    await _mgr(entry).async_tick()
+    assert e.task_id == "task_9" and e.late and e.state == "delivered"
+
+
+async def test_empty_lookups_change_nothing_and_run_every_five_minutes(hass: HomeAssistant, house, freezer) -> None:
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    fake.fail_on["delegate"] = VornikError("reset")
+    await _start(hass, entry)
+    [e] = _mgr(entry).entries.values()
+    for _ in range(12):  # 12 minutes, ticked every minute
+        freezer.tick(timedelta(minutes=1))
+        await _mgr(entry).async_tick()
+    assert 2 <= len(_lookups(fake)) <= 3
+    assert e.state == "pending" and e.task_id is None and house["phone"] == []
+
+
+async def test_lookup_adopts_only_an_exact_task_type(hass: HomeAssistant, house, freezer) -> None:
+    # A daemon without companion-list-task-type ignores the filter and lists recent tasks.
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    await _start(hass, entry, request="an earlier run")  # task_1, adopted normally
+    fake.fail_on["delegate"] = VornikError("reset")
+    await _start(hass, entry)
+    lost = [x for x in _mgr(entry).entries.values() if x.task_id is None][0]
+    fake.ignores_task_type = True
+    freezer.tick(timedelta(minutes=3))
+    await _mgr(entry).async_tick()
+    assert _lookups(fake) and lost.task_id is None and lost.state == "pending"
+
+
+async def test_a_key_without_list_does_not_look_up(hass: HomeAssistant, house, freezer) -> None:
+    fake = FakeWork(tools=[t for t in WORK_TOOLS if t != "list"])
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    fake.lose_answer = True
+    await _start(hass, entry)
+    freezer.tick(timedelta(minutes=10))
+    await _mgr(entry).async_tick()
+    assert _lookups(fake) == []
+
+
+async def test_a_failed_lookup_changes_nothing(hass: HomeAssistant, house, freezer) -> None:
+    fake = FakeWork()
+    entry = await setup_entry(hass, fake, options=OPTIONS)
+    fake.lose_answer = True
+    await _start(hass, entry)
+    [e] = _mgr(entry).entries.values()
+    fake.fail_on["list"] = VornikError("timeout")
+    freezer.tick(timedelta(minutes=3))
+    await _mgr(entry).async_tick()
+    assert e.state == "pending" and e.task_id is None
+    # The rest of the minute still runs: at 6 h the entry becomes unconfirmed and phones are told.
+    freezer.tick(timedelta(hours=6))
+    await _mgr(entry).async_tick()
+    assert e.state == "unconfirmed" and len(house["phone"]) == 1
 
 
 # ---------------------------------------------------------------- pushes and delivery

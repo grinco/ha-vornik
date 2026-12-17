@@ -97,7 +97,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: VornikConfigEntry) -> bo
         entry.runtime_data.kind = "work"
         ir.async_delete_issue(hass, DOMAIN, _issue_id(entry))
         if entry.options.get(CONF_WORK_ENABLED):
-            manager = WorkManager(hass, entry, client)
+            manager = WorkManager(hass, entry, client, can_list="list" in tools)
             await manager.async_start()
             entry.runtime_data.work = manager
             entry.async_on_unload(manager.async_stop)
