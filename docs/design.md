@@ -251,9 +251,9 @@ the webhook id and the day's count. Entries are dropped 30 days after they start
 | from | to | when |
 |---|---|---|
 | (new) | `pending` | `start_work` writes the entry before calling `delegate` |
-| `pending` | `running` | `delegate` answered with a task id; or a push carrying the entry's token adopts the task |
+| `pending` | `running` | `delegate` answered with a task id; or a push carrying the entry's token adopts the task; or mode L finds it by its `task_type` |
 | `pending` | `unconfirmed` | 6 h after start with no task id and no push; the phones are told |
-| `unconfirmed` | `running` | a push before 24 h; delivered marked "Late:" |
+| `unconfirmed` | `running` | a push, or mode L, before 24 h; delivered marked "Late:" |
 | `running` | `waiting` | a `status` read says `AWAITING_INPUT`, `AWAITING_APPROVAL` or `PAUSED`; the phones are told once |
 | `waiting` | `running` | a `status` read says running, or a push arrives; the 6 h clock restarts |
 | `running`, `waiting` | `held` | the task ended at night and the route is the room |
@@ -273,7 +273,7 @@ integration acts on what it reads, never on the state in the push.
 - **Open entries:** every `running` or `waiting` entry with a task id is read with `status` every
   5 minutes, and at start-up. The read is a backstop for a lost push: maintenance, an outage,
   the network (operator, 2026-12-14; hourly before 0.3.1). It needs a task id, so a `pending`
-  entry is not read: that case is mode L, below.
+  entry is looked up instead: mode L, below.
 - **The 6 h give-up:** a `running` entry is given up 6 h after its clock started, which is at
   the start or at the end of its last wait. The integration calls `cancel` (best effort) and
   delivers "The <label> didn't finish in time." A `waiting` entry is exempt.
@@ -290,10 +290,35 @@ integration acts on what it reads, never on the state in the push.
 - **Saved before told:** a transition is saved before the phones are told of it.
 - **A failed read changes nothing:** a failed `status` read leaves the entry as it was.
 
-**Mode P only.** A `delegate` answer that is lost leaves the entry `pending` until its push. The
-integration never calls `delegate` again for the same `run_ref`. Finding such a task without
-its push needs `list` filtered by `task_type`, which Vornik does not offer yet (mode L, not
-built; §9).
+**Mode L: a lost `delegate` answer (#8, 2026-12-17).** Every run is delegated with its own
+`run_ref` as `task_type`. When the answer is lost, the entry stays `pending` with no task id,
+and its push may be lost too. The minute timer then looks the task up with
+`list {task_type: run_ref}`:
+
+- **When:** a `pending` entry, or an `unconfirmed` one that is not final yet, with no task id.
+  The first lookup comes 2 minutes after the start (`LOOKUP_AFTER`). By then the 15 s
+  `delegate` call has long timed out, so the lookup cannot race the call that creates the task.
+  After that, one lookup every 5 minutes on the status-read clock (`last_status`). The clock is
+  stamped when a lookup starts, so a failed lookup also waits 5 minutes before the next one.
+- **Adopt:** only a row whose `task_type` equals the entry's `run_ref` exactly and whose
+  `task_id` is a non-empty string, and only when exactly one row does. A daemon that does not
+  advertise the `companion-list-task-type` capability (Vornik before 2026.12.4) ignores the
+  filter and answers with the key's recent tasks; the exact match keeps it from adopting
+  another run's task. `run_ref` is a fresh 128-bit random value and the task map's key, so two
+  entries never share one. Adoption does what a push does: it stores the task id, sets
+  `running`, marks an `unconfirmed` entry "Late:", and reads status, saved before anyone is
+  told. It re-checks under the lock, so a push or the `delegate` answer that got there first wins.
+- **The 6 h give-up clock restarts at adoption.** Without the restart, an entry found after
+  6 h would be cancelled at the next minute. A found task gets the same 6 h as any other.
+- **An empty answer changes nothing.** The entry keeps its 6 h and 24 h clocks. On a daemon
+  that honours the filter, empty means "no such task". But the integration gates on the key
+  offering `list`, not on the capability, so it cannot tell that daemon from an older one,
+  where an empty match is weak evidence. Acting on it (telling the phones "not started" at
+  once) is a follow-up that needs the capability check first.
+- **Only with `list`:** a key that does not offer Vornik's `list` keeps mode P alone. Whether
+  it does is read at setup; a daemon upgraded later is seen after the entry reloads. A failed
+  lookup changes nothing.
+- The integration still never calls `delegate` twice for one `run_ref`.
 
 ### 6.5 Delivery
 
@@ -437,14 +462,14 @@ Assistant timer that calls `start_work`, or a Vornik feature.
 
 ## 9. Vornik dependencies
 
-Features this integration waits for. None has shipped yet: watch the
+Features this integration waits for. Vornik 2026.12.4 shipped several; each row says which. Watch the
 [Vornik release notes](https://docs.vornik.io/release-notes/), and pick each up when a release
 ships it.
 
 | Vornik feature | needed for |
 |---|---|
 | per-key default note expiry | stage 1, an upgrade (the integration sets `ttl_days` today) |
-| `list` filtered by `task_type` | stage 2, mode L (#8) |
+| `list` filtered by `task_type` (shipped 2026.12.4) | stage 2, mode L (#8): built |
 | an OAuth redirect preset for Home Assistant | easier OAuth sign-in |
 | narrow OAuth keys to the tools their scopes need | OAuth keys without the extra tools |
 | input-required push, answering a waiting task, scheduled-run pushes | `answer_work` (#9); stage 3 (#12) |

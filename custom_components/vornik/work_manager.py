@@ -78,8 +78,9 @@ def _now() -> float:
 class WorkManager:
     """One work key's task map, webhook and delivery."""
 
-    def __init__(self, hass: HomeAssistant, entry: ConfigEntry, client: VornikClient) -> None:
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry, client: VornikClient, can_list: bool = False) -> None:
         self.hass = hass
+        self.can_list = can_list  # mode L (#8): the key offers Vornik's `list`
         self.entry = entry
         self.client = client
         self.opts = entry.options
@@ -714,6 +715,9 @@ class WorkManager:
             await self._save()
             return
         age = now - e.started
+        if (self.can_list and not e.task_id and e.state in (work.PENDING, work.UNCONFIRMED)
+                and age >= work.LOOKUP_AFTER and (e.last_status is None or now - e.last_status >= work.STATUS_EVERY)):
+            await self._look_up(e)
         if e.state == work.PENDING and not e.task_id and age >= work.GIVE_UP:
             e.state = work.UNCONFIRMED
             await self._save()  # durable before anyone is told
@@ -740,6 +744,31 @@ class WorkManager:
                 self._busy.discard(e.run_ref)
         elif e.state == work.HELD and e.retry_at is None:
             await self._evaluate_hold(e)
+
+    async def _look_up(self, e: work.Entry) -> None:
+        """Mode L (#8): find a task whose `delegate` answer was lost, by its `task_type`."""
+        e.last_status = _now()  # the 5-minute clock, whatever the answer
+        try:
+            async with asyncio.timeout(CALL_TIMEOUT):
+                answer = await self.client.call("list", {"task_type": e.run_ref})
+        except Exception as err:  # noqa: BLE001 - a failed lookup changes nothing
+            _LOGGER.info("work: lookup of %s failed: %s", e.run_ref[:8], err)
+            return
+        rows = answer.get("tasks") if isinstance(answer, dict) else None
+        found = [r["task_id"] for r in rows or [] if isinstance(r, dict) and r.get("task_type") == e.run_ref
+                 and isinstance(r.get("task_id"), str) and r["task_id"]]
+        if len(found) != 1:
+            if len(found) > 1:
+                _LOGGER.warning("work: %d tasks carry %s; none adopted", len(found), e.run_ref[:8])
+            return
+        async with self._lock:
+            if e.task_id or e.state not in (work.PENDING, work.UNCONFIRMED):
+                return  # a push or the delegate answer got there first
+            e.late = e.state == work.UNCONFIRMED
+            e.task_id, e.state, e.clock = found[0], work.RUNNING, _now()
+            await self._save()
+        _LOGGER.info("work: found %s by its task type", e.run_ref[:8])
+        await self._read_status(e)
 
     async def _give_up(self, e: work.Entry) -> None:
         try:

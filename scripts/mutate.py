@@ -20,6 +20,17 @@ import tempfile
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 C = "custom_components/vornik/"
 MUTANTS = [
+    ("mode L: no re-check under the lock", C + "work_manager.py", "            if e.task_id or e.state not in (work.PENDING, work.UNCONFIRMED):\n                return  # a push", "            if False:\n                return  # a push"),
+    ("mode L: clock not restarted", C + "work_manager.py", "e.task_id, e.state, e.clock = found[0], work.RUNNING, _now()", "e.task_id, e.state = found[0], work.RUNNING"),
+    ("mode L: malformed rows counted", C + "work_manager.py", "\n                 and isinstance(r.get(\"task_id\"), str) and r[\"task_id\"]]", "]"),
+    ("mode L: no lookup", C + "work_manager.py", "            await self._look_up(e)\n", "            pass\n"),
+    ("mode L: any task type adopted", C + "work_manager.py", 'and r.get("task_type") == e.run_ref\n', "\n"),
+    ("mode L: lookup every minute", C + "work_manager.py", "and age >= work.LOOKUP_AFTER and (e.last_status is None or now - e.last_status >= work.STATUS_EVERY)):", "and age >= work.LOOKUP_AFTER):"),
+    ("mode L: lookup at once", C + "work.py", "LOOKUP_AFTER = 120.0", "LOOKUP_AFTER = 0.0"),
+    ("mode L: unconfirmed not looked up", C + "work_manager.py", "e.state in (work.PENDING, work.UNCONFIRMED)\n                and age", "e.state == work.PENDING\n                and age"),
+    ("mode L: not late", C + "work_manager.py", "            e.late = e.state == work.UNCONFIRMED\n            e.task_id, e.state, e.clock", "            e.task_id, e.state, e.clock"),
+    ("mode L: without list", C + "__init__.py", 'can_list="list" in tools', "can_list=True"),
+    ("mode L: errors propagate", C + "work_manager.py", "except Exception as err:  # noqa: BLE001 - a failed lookup changes nothing", "except ValueError as err:  # noqa: BLE001 - a failed lookup changes nothing"),
     ("ttl not sent", C + "memory_api.py", '"ttl_days": memory.TTL_DAYS', '"ttl_days": 30'),
     ("ttl constant wrong", C + "memory.py", "TTL_DAYS = 3650", "TTL_DAYS = 365"),
     ("timeout 5 s", C + "memory.py", "TIMEOUT = 4.0", "TIMEOUT = 5.0"),
@@ -124,7 +135,7 @@ MUTANTS = [
      "            st = {\"status\": \"AWAITING_INPUT\"}"),
     ("renotice repeated", C + "work_manager.py", "and not e.renoticed and (", "and ("),
     ("waiting not told", C + "work_manager.py", "await self._phone(e.label, f\"The {e.label} is waiting for you in Vornik.\")", "pass"),
-    ("status read every tick", C + "work_manager.py", "now - e.last_status >= work.STATUS_EVERY", "True"),
+    ("status read every tick", C + "work_manager.py", "            e.last_status is None or now - e.last_status >= work.STATUS_EVERY\n", "            True\n"),
     ("night ignored", C + "work_manager.py", "if self._night() and e.deliver == \"room\" and", "if False and"),
     ("fresh result held", C + "work_manager.py", " and _now() - e.started > work.FRESH:", ":"),
     ("fresh window ignored at night", C + "work.py", "FRESH = 15 * 60.0", "FRESH = 0.0"),
