@@ -6,10 +6,13 @@ from dataclasses import dataclass
 import logging
 
 from homeassistant.components.application_credentials import AuthorizationServer
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryNotReady
-from homeassistant.helpers import config_entry_oauth2_flow, issue_registry as ir, llm
+import probatio
+
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
+from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse
+from homeassistant.exceptions import ConfigEntryNotReady, ServiceValidationError
+from homeassistant.helpers import config_entry_oauth2_flow, config_validation as cv, issue_registry as ir, llm
+from homeassistant.helpers.typing import ConfigType
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .application_credentials import authorization_server_context
@@ -32,6 +35,47 @@ from .work_manager import WorkManager
 _LOGGER = logging.getLogger(__name__)
 
 MEMORY_TOOLS = frozenset({"recall", "remember"})
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+START_WORK_SCHEMA = probatio.Schema({
+    probatio.Optional("config_entry_id"): cv.string,
+    probatio.Required("request"): cv.string,
+    probatio.Optional("workflow"): cv.string,
+    probatio.Optional("satellite"): cv.entity_domain("assist_satellite"),
+})
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Register the action vornik.start_work (design §6.8)."""
+
+    async def start_work(call: ServiceCall) -> ServiceResponse:
+        managers = {
+            e.entry_id: e.runtime_data.work for e in hass.config_entries.async_entries(DOMAIN)
+            if e.state is ConfigEntryState.LOADED and getattr(e.runtime_data, "work", None) is not None
+        }
+        wanted = call.data.get("config_entry_id")
+        if wanted:
+            if wanted not in managers:
+                raise ServiceValidationError(f"No Vornik work entry {wanted} with work turned on")
+            manager = managers[wanted]
+        elif len(managers) == 1:
+            [manager] = managers.values()
+        else:
+            raise ServiceValidationError(
+                "No Vornik work entry with work turned on" if not managers
+                else "Several Vornik work entries: name one with config_entry_id"
+            )
+        started, text = await manager.async_start_from_action(
+            call.data["request"], call.data.get("workflow"), call.data.get("satellite")
+        )
+        if not started and not call.return_response:
+            _LOGGER.warning("vornik.start_work: %s", text)
+        return {"started": started, "result": text}
+
+    hass.services.async_register(
+        DOMAIN, "start_work", start_work, schema=START_WORK_SCHEMA, supports_response=SupportsResponse.OPTIONAL
+    )
+    return True
 
 
 
