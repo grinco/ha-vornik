@@ -210,6 +210,18 @@ async def test_work_key_with_stage_two_registers_five_tools(hass: HomeAssistant,
     assert "Not started:" in api.api_prompt and "do not try again" in api.api_prompt
 
 
+async def test_start_work_is_never_for_controlling_devices(hass: HomeAssistant, house) -> None:
+    """#34 (2026-12-27): "Ask Vornik to turn off the lamp at 8 pm" was handed to start_work."""
+    entry = await setup_entry(hass, FakeWork(), options=OPTIONS)
+    api = await _api(hass, entry, None)
+    [start] = [t for t in api.tools if t.name == "start_work"]
+    assert start.description == (
+        "Hand work to Vornik: research, checks, summaries. It runs in the background. "
+        "Never for controlling the home's devices, now or at a set time, even if the speaker "
+        "names Vornik: use your device tools for that."
+    )
+
+
 async def test_a_key_without_cancel_gets_no_cancel_tool(hass: HomeAssistant, house) -> None:
     """#22: cancel_work is offered only when the key may call Vornik's cancel."""
     fake = FakeWork()

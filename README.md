@@ -138,7 +138,10 @@ workflow's one text input. It has five tools:
 - Every **send_result_to_phone** is logged at INFO with the run and how many phones it reached.
 - A task that waits for you in Vornik is told to the phones, and told again after 72 hours.
 - A task still running after 6 hours is cancelled.
-- A workflow that can write (one that declares `proposes`) is never started and never offered.
+- With a key on a broker project, a workflow that declares a write (`proposes`) is never started and
+  never offered. A key on an ordinary project does not report writes, so list only workflows whose
+  tools you trust: one that holds a writing tool, such as one of a Home Assistant MCP server, can
+  be started.
 - Home Assistant needs the URL the push option names: internal, or external over `https`.
 
 ### Options for work
