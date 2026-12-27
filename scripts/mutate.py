@@ -147,6 +147,7 @@ MUTANTS = [
     ("writing workflow allowed", C + "work_manager.py", "and not w.get(\"proposes\")\n        ]", "\n        ]"),
     ("workflow list ignored", C + "work_manager.py", "if (not listed or wid in listed)", "if (True)"),
     ("broker gets a prompt", C + "work_manager.py", "        if self.broker:\n            inputs", "        if False:\n            inputs"),
+    ("device control offered to start_work", C + "work_api.py", "        \"Never for controlling the home's devices, now or at a set time, even if the speaker \"\n        \"names Vornik: use your device tools for that.\"\n", ""),
     ("prompt invites a retry", C + "work_api.py", "tell the person why and do not try \"\n    \"again", "tell the person why \"\n    \""),
     ("push refusal kept pending", C + "work_manager.py", "str(err).startswith(REFUSED_BEFORE_CREATE)", "False"),
     ("push refusal uses a start", C + "work_manager.py", "                        self._count -= 1\n", "                        pass\n"),

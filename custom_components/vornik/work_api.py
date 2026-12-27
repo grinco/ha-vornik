@@ -34,7 +34,11 @@ class _WorkTool(llm.Tool):
 
 class StartWorkTool(_WorkTool):
     name = "start_work"
-    description = "Hand work to Vornik: research, checks, summaries. It runs in the background."
+    description = (
+        "Hand work to Vornik: research, checks, summaries. It runs in the background. "
+        "Never for controlling the home's devices, now or at a set time, even if the speaker "
+        "names Vornik: use your device tools for that."
+    )
 
     def __init__(self, manager: WorkManager, device: str | None) -> None:
         super().__init__(manager, device)
