@@ -1,6 +1,6 @@
 # ha-vornik: design
 
-Status: as built in 0.3.6 (2026-12-15). This is the integration's own design. It was moved
+Status: as built in 0.4.0 (2026-12-27). This is the integration's own design. It was moved
 here from the design of the first household that runs it,
 [`docs/vornik-household-design.md`](https://github.com/grinco/homeassistant-config-v2/blob/master/docs/vornik-household-design.md)
 in `grinco/homeassistant-config-v2`. That document keeps the household's choices (which
@@ -49,7 +49,7 @@ The address may be given as a bare host; the integration completes it to the com
 
 **On setup** the integration reads `tools/list` and calls `whoami`, then sorts the key:
 
-- **An agent-admin key is not recognised yet.** 0.3.6 sorts it as a work key, so with stage 2 on
+- **An agent-admin key is not recognised yet.** 0.4.0 sorts it as a work key, so with stage 2 on
   it registers the work API (§8.10). Do not add one to Home Assistant until setup recognises it.
   **Planned for stage 3, not built:** setup tests for it first, by `define_workflow` in
   `tools/list`. With its option on (§8.2) it then registers only the schedules API, never the
