@@ -48,7 +48,14 @@
       "missing_configuration": "Add the Vornik client under Application credentials first.",
       "oauth_error": "Vornik refused the sign-in.",
       "authorize_url_timeout": "Vornik's sign-in page did not answer in time.",
-      "already_configured": "That key is already set up."
+      "already_configured": "That key is already set up.",
+      "reauth_successful": "Signed in to Vornik again.",
+      "oauth_failed": "Vornik did not complete the sign-in. Try again.",
+      "oauth_timeout": "Vornik did not complete the sign-in in time. Try again.",
+      "oauth_unauthorized": "Vornik refused the Vornik client. Check it under Application credentials.",
+      "oauth_implementation_unavailable": "The Vornik client is not available right now. Try again later.",
+      "user_rejected_authorize": "The sign-in was declined on Vornik's page: {error}",
+      "no_url_available": "Home Assistant has no address to return to after the sign-in. See [the help page]({docs_url})."
     },
     "create_entry": {
       "default": "Signed in to Vornik."

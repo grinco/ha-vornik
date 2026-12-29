@@ -79,6 +79,9 @@ tool error. If Vornik changed that, one refused tool would ask for a new key.
   rejected refresh token raises Home Assistant's own reauth error, which the client lets through;
   Home Assistant opens the dialog itself, at setup and while running.
 - **The options stay,** and the entry reloads once.
+- **Every ending has a text** (2026-12-29, from the second HACS review; before, signing in again ended
+  with the bare word "reauth_successful"). That covers Home Assistant's own OAuth endings; the test
+  reads their names from its source, so one a later version adds turns the suite red.
 
 **Each request is bounded at 15 s,** token refresh included (`REQUEST_TIMEOUT`); the tools' own
 bounds (§5, §6) are the same or shorter. Silence, a failed connection and an answer that is not
