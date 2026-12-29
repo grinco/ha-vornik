@@ -4,6 +4,7 @@ A fake Vornik stands in for the companion MCP endpoint; announcements and phone
 notifications are mocked services. Nothing here reaches a real Vornik or a real phone.
 """
 
+import logging
 from datetime import timedelta
 from typing import Any
 
@@ -1534,7 +1535,10 @@ async def test_a_push_vornik_did_not_register_is_logged(
     fake.push = push
     entry = await setup_entry(hass, fake, options=OPTIONS)
     await _start(hass, entry)
-    hit = [r for r in caplog.records if r.levelname == "WARNING" and "push" in r.getMessage().lower()]
+    # Issue #40 (2026-12-29): on a busy machine asyncio warns about a slow task, naming this test.
+    logging.getLogger("asyncio").warning("Executing <Task coro=<test_a_push_x()>> took 0.110 seconds")
+    hit = [r for r in caplog.records if r.name.startswith("custom_components.vornik")
+           and r.levelname == "WARNING" and "push" in r.getMessage().lower()]
     assert bool(hit) is warned
     if warned:
         assert "not_registered" in hit[0].getMessage()
