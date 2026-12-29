@@ -10,13 +10,13 @@ import probatio
 
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse
-from homeassistant.exceptions import ConfigEntryNotReady, ServiceValidationError
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady, ServiceValidationError
 from homeassistant.helpers import config_entry_oauth2_flow, config_validation as cv, issue_registry as ir, llm
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .application_credentials import authorization_server_context
-from .client import VornikClient, VornikError
+from .client import VornikAuthError, VornikClient, VornikError
 from .const import (
     CONF_API_KEY,
     CONF_AUTHORIZATION_URL,
@@ -92,15 +92,22 @@ type VornikConfigEntry = ConfigEntry[VornikRuntime]
 
 
 async def async_create_client(hass: HomeAssistant, entry: ConfigEntry) -> VornikClient:
-    """A client that signs its requests with the entry's static key or its OAuth token."""
+    """A client that signs its requests with the entry's static key or its OAuth token.
+
+    A refusal asks the operator to sign in again, whenever it comes: a key revoked while Home
+    Assistant runs would otherwise go unnoticed until the next restart."""
     session_http = async_get_clientsession(hass)
+
+    def refused() -> None:
+        entry.async_start_reauth(hass)
+
     if CONF_API_KEY in entry.data:
         key = str(entry.data[CONF_API_KEY])
 
         async def static_key() -> str:
             return key
 
-        return VornikClient(session_http, entry.data[CONF_URL], static_key)
+        return VornikClient(session_http, entry.data[CONF_URL], static_key, refused)
     with authorization_server_context(
         AuthorizationServer(
             authorize_url=entry.data[CONF_AUTHORIZATION_URL],
@@ -117,7 +124,7 @@ async def async_create_client(hass: HomeAssistant, entry: ConfigEntry) -> Vornik
         await session.async_ensure_token_valid()
         return str(session.token["access_token"])
 
-    return VornikClient(session_http, entry.data[CONF_URL], token)
+    return VornikClient(session_http, entry.data[CONF_URL], token, refused)
 
 
 def _issue_id(entry: ConfigEntry) -> str:
@@ -130,6 +137,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: VornikConfigEntry) -> bo
     try:
         tools = set(await client.list_tools())
         project = await client.whoami()
+    except VornikAuthError as err:
+        raise ConfigEntryAuthFailed(f"Vornik refused the sign-in: {err}") from err
     except VornikError as err:
         raise ConfigEntryNotReady(f"Vornik did not answer setup: {err}") from err
     expected = entry.options.get(CONF_PROJECT, DEFAULT_PROJECT)

@@ -1,6 +1,6 @@
 # ha-vornik: design
 
-Status: as built in 0.4.0 (2026-12-27). This is the integration's own design. It was moved
+Status: as built in 0.4.1 (2026-12-29). This is the integration's own design. It was moved
 here from the design of the first household that runs it,
 [`docs/vornik-household-design.md`](https://github.com/grinco/homeassistant-config-v2/blob/master/docs/vornik-household-design.md)
 in `grinco/homeassistant-config-v2`. That document keeps the household's choices (which
@@ -49,7 +49,7 @@ The address may be given as a bare host; the integration completes it to the com
 
 **On setup** the integration reads `tools/list` and calls `whoami`, then sorts the key:
 
-- **An agent-admin key is not recognised yet.** 0.4.0 sorts it as a work key, so with stage 2 on
+- **An agent-admin key is not recognised yet.** 0.4.1 sorts it as a work key, so with stage 2 on
   it registers the work API (§8.10). Do not add one to Home Assistant until setup recognises it.
   **Planned for stage 3, not built:** setup tests for it first, by `define_workflow` in
   `tools/list`. With its option on (§8.2) it then registers only the schedules API, never the
@@ -62,7 +62,27 @@ The address may be given as a bare host; the integration completes it to the com
   tools and the project it saw.
 
 The project check stops a key with memory scopes on the wrong project from pointing recall at
-it. A failed `tools/list` or `whoami` leaves the entry to retry setup.
+it. A failed `tools/list` or `whoami` leaves the entry to retry setup, unless Vornik refused the
+sign-in.
+
+**A refused sign-in asks for a new one** (2026-12-29, from the HACS review of 0.4.0; before, setup
+retried a revoked key for ever). Vornik's 401 or 403 (`VornikAuthError`) fails setup with
+`ConfigEntryAuthFailed`, and Home Assistant opens its reauth dialog and a repair issue. The same
+refusal of any later call opens the dialog too, since a key can be revoked while Home Assistant
+runs. This rests on Vornik answering 401 only for the key as a whole: a tool the key may not use is a
+tool error. If Vornik changed that, one refused tool would ask for a new key.
+
+- **A key:** the dialog takes a new key for the same address, and tries it before it is stored. A key
+  another entry already uses at that address is refused. A key for another project is not: the
+  entry keeps no project to compare with, and setup sorts the new key as it did the old one.
+- **OAuth:** the dialog leads back to Vornik's sign-in page, at the endpoints the entry holds. A
+  rejected refresh token raises Home Assistant's own reauth error, which the client lets through;
+  Home Assistant opens the dialog itself, at setup and while running.
+- **The options stay,** and the entry reloads once.
+
+**Each request is bounded at 15 s,** token refresh included (`REQUEST_TIMEOUT`); the tools' own
+bounds (§5, §6) are the same or shorter. Silence, a failed connection and an answer that is not
+JSON (a proxy's web page) are all `VornikError`: "cannot connect" in the dialog, a retry at setup.
 
 ## 3. Why its own LLM APIs, not the MCP client
 

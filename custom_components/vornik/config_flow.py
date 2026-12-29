@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import logging
 from typing import Any
 
@@ -9,7 +10,7 @@ import aiohttp
 import probatio
 
 from homeassistant.components.application_credentials import AuthorizationServer
-from homeassistant.config_entries import ConfigEntry, ConfigFlowResult, OptionsFlow
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntry, ConfigFlowResult, OptionsFlow
 from homeassistant.core import callback
 from homeassistant.helpers import selector
 from homeassistant.helpers import config_entry_oauth2_flow
@@ -41,6 +42,8 @@ from .const import (
 from .work import DAY_BOUND
 
 _LOGGER = logging.getLogger(__name__)
+
+KEY_FIELD = selector.TextSelector(selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD))
 
 
 async def async_discover(hass, url: str) -> AuthorizationServer:
@@ -110,19 +113,9 @@ class VornikFlowHandler(config_entry_oauth2_flow.AbstractOAuth2FlowHandler, doma
             url = companion_url(user_input[CONF_URL])
             key = user_input[CONF_API_KEY].strip()
 
-            async def token() -> str:
-                return key
-
-            client = VornikClient(async_get_clientsession(self.hass), url, token)
-            try:
-                await client.list_tools()
-                project = await client.whoami()
-            except VornikAuthError as err:
-                _LOGGER.warning("Vornik refused the key at %s: %s", url, err)
-                errors["base"] = "invalid_auth"
-            except VornikError as err:
-                _LOGGER.warning("Vornik did not answer at %s: %s", url, err)
-                errors["base"] = "cannot_connect"
+            error, project = await self._try_key(url, key)
+            if error:
+                errors["base"] = error
             else:
                 self._async_abort_entries_match({CONF_URL: url, CONF_API_KEY: key})
                 return self.async_create_entry(
@@ -131,10 +124,73 @@ class VornikFlowHandler(config_entry_oauth2_flow.AbstractOAuth2FlowHandler, doma
         return self.async_show_form(
             step_id="api_key",
             data_schema=probatio.Schema(
-                {probatio.Required(CONF_URL): str, probatio.Required(CONF_API_KEY): str}
+                {probatio.Required(CONF_URL): str, probatio.Required(CONF_API_KEY): KEY_FIELD}
             ),
             errors=errors,
         )
+
+    async def _try_key(self, url: str, key: str) -> tuple[str | None, str]:
+        """The form's error, or None and the key's project."""
+
+        async def token() -> str:
+            return key
+
+        client = VornikClient(async_get_clientsession(self.hass), url, token)
+        try:
+            await client.list_tools()
+            return None, await client.whoami()
+        except VornikAuthError as err:
+            _LOGGER.warning("Vornik refused the key at %s: %s", url, err)
+            return "invalid_auth", ""
+        except VornikError as err:
+            _LOGGER.warning("Vornik did not answer at %s: %s", url, err)
+            return "cannot_connect", ""
+
+    async def async_step_reauth(self, entry_data: Mapping[str, Any]) -> ConfigFlowResult:
+        """Vornik refused the entry's sign-in: ask for a new one of the same kind."""
+        if CONF_API_KEY in entry_data:
+            return await self.async_step_reauth_api_key()
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_api_key(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        entry = self._get_reauth_entry()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            url, key = entry.data[CONF_URL], user_input[CONF_API_KEY].strip()
+            error, _ = await self._try_key(url, key)
+            if error:
+                errors["base"] = error
+            else:
+                self._async_abort_entries_match({CONF_URL: url, CONF_API_KEY: key})
+                return self._signed_in_again({CONF_API_KEY: key})
+        return self.async_show_form(
+            step_id="reauth_api_key",
+            data_schema=probatio.Schema({probatio.Required(CONF_API_KEY): KEY_FIELD}),
+            description_placeholders={"title": entry.title, "url": entry.data[CONF_URL]},
+            errors=errors,
+        )
+
+    async def async_step_reauth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """OAuth: go through Vornik's sign-in page again, at the endpoints already found."""
+        entry = self._get_reauth_entry()
+        if user_input is None:
+            return self.async_show_form(
+                step_id="reauth_confirm", description_placeholders={"title": entry.title}
+            )
+        self.data = {k: entry.data[k] for k in (CONF_URL, CONF_AUTHORIZATION_URL, CONF_TOKEN_URL)}
+        return await self.async_step_pick_implementation()
+
+    def _signed_in_again(self, updates: dict[str, Any]) -> ConfigFlowResult:
+        """Store the new sign-in and reload. A loaded entry reloads through its own update listener;
+        one whose setup failed has none."""
+        entry = self._get_reauth_entry()
+        if entry.update_listeners:
+            return self.async_update_and_abort(entry, data_updates=updates)
+        return self.async_update_reload_and_abort(entry, data_updates=updates)
 
     async def async_step_oauth(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
@@ -167,6 +223,8 @@ class VornikFlowHandler(config_entry_oauth2_flow.AbstractOAuth2FlowHandler, doma
             return await super().async_step_pick_implementation(user_input)
 
     async def async_oauth_create_entry(self, data: dict[str, Any]) -> ConfigFlowResult:
+        if self.source == SOURCE_REAUTH:
+            return self._signed_in_again(data)
         return self.async_create_entry(title="Vornik", data={**self.data, **data})
 
 

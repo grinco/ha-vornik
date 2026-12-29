@@ -26,6 +26,17 @@
         "data": {
           "url": "MCP address"
         }
+      },
+      "reauth_api_key": {
+        "title": "Vornik refused the key",
+        "description": "Vornik at {url} no longer accepts the key of \"{title}\". Paste a new key for the same project.",
+        "data": {
+          "api_key": "Companion key"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Sign in to Vornik again",
+        "description": "Vornik no longer accepts the sign-in of \"{title}\". Continue to Vornik's sign-in page, and choose the same project there."
       }
     },
     "error": {
