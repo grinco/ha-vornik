@@ -52,7 +52,7 @@
       "reauth_successful": "Signed in to Vornik again.",
       "oauth_failed": "Vornik did not complete the sign-in. Try again.",
       "oauth_timeout": "Vornik did not complete the sign-in in time. Try again.",
-      "oauth_unauthorized": "Vornik refused the Vornik client. Check it under Application credentials.",
+      "oauth_unauthorized": "Vornik refused to finish the sign-in. Try again, and check the Vornik client under Application credentials.",
       "oauth_implementation_unavailable": "The Vornik client is not available right now. Try again later.",
       "user_rejected_authorize": "The sign-in was declined on Vornik's page: {error}",
       "no_url_available": "Home Assistant has no address to return to after the sign-in. See [the help page]({docs_url})."

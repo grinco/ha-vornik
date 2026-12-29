@@ -257,6 +257,7 @@ MUTANTS = [
     ("reauth: failed entry not reloaded", C + "config_flow.py", "        if entry.update_listeners:", "        if True:"),
     ("texts: signed in again has none", C + "translations/en.json", '      "reauth_successful": "Signed in to Vornik again.",\n', ""),
     ("texts: a failed OAuth sign-in has none", C + "translations/en.json", '      "oauth_failed": "Vornik did not complete the sign-in. Try again.",\n', ""),
+    ("texts: a placeholder nobody fills", C + "translations/en.json", "on Vornik's page: {error}", "on Vornik's page: {reason}"),
     ("texts: English differs from the source", C + "strings.json", "Signed in to Vornik again.", "Signed in."),
     ("client: web page escapes", C + "client.py", "        except ValueError as err:  # e.g. a proxy's web page", "        except ZeroDivisionError as err:"),
     ("client: silence escapes", C + "client.py", "        except TimeoutError as err:", "        except ZeroDivisionError as err:"),

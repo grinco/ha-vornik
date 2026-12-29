@@ -28,6 +28,11 @@ async def test_every_ending_of_the_dialog_has_a_text(hass: HomeAssistant) -> Non
     texts = await async_get_translations(hass, "en", "config", [DOMAIN])
     prefix = f"component.{DOMAIN}.config.abort."
     assert sorted(r for r in reasons if not texts.get(prefix + r)) == []
+    # A name Home Assistant does not pass would show as bare "{name}".
+    used = {r: set(re.findall(r"{(\w+)}", texts[prefix + r])) for r in reasons}
+    assert {r: names for r, names in used.items() if names} == {
+        "user_rejected_authorize": {"error"}, "no_url_available": {"docs_url"},
+    }
 
 
 def test_the_english_texts_are_the_source_texts() -> None:
