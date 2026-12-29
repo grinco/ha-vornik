@@ -1,6 +1,6 @@
 # ha-vornik: design
 
-Status: as built in 0.4.1 (2026-12-29). This is the integration's own design. It was moved
+Status: as built in 0.4.2 (2026-12-29). This is the integration's own design. It was moved
 here from the design of the first household that runs it,
 [`docs/vornik-household-design.md`](https://github.com/grinco/homeassistant-config-v2/blob/master/docs/vornik-household-design.md)
 in `grinco/homeassistant-config-v2`. That document keeps the household's choices (which
@@ -49,7 +49,7 @@ The address may be given as a bare host; the integration completes it to the com
 
 **On setup** the integration reads `tools/list` and calls `whoami`, then sorts the key:
 
-- **An agent-admin key is not recognised yet.** 0.4.1 sorts it as a work key, so with stage 2 on
+- **An agent-admin key is not recognised yet.** 0.4.2 sorts it as a work key, so with stage 2 on
   it registers the work API (§8.10). Do not add one to Home Assistant until setup recognises it.
   **Planned for stage 3, not built:** setup tests for it first, by `define_workflow` in
   `tools/list`. With its option on (§8.2) it then registers only the schedules API, never the
@@ -441,7 +441,14 @@ the entry is held, and only then. An entry stored by 0.3.2 has no
 `held_at` and counts from `started`. Step 1 is unchanged: a result held overnight is announced in
 its room once night mode ends and someone is in that room.
 
-Presence is the area's Magic Areas `binary_sensor.*_area_state` entity. Holds are evaluated
+**Presence** (#39, 2026-12-29; before, Magic Areas only) comes from the area's `binary_sensor`s
+with device class `occupancy`, `presence` or `motion`, in the area themselves or through their
+device. It is `on` when any is on, `off` when none is on and at least one is off, and unknown
+otherwise, so a dead sensor does not hide a live one. An area that has Magic Areas'
+`*_area_state` entity uses that alone: its owner has already chosen what counts as presence
+there. Motion is weaker than occupancy: someone lying still reads as `off`, so the result waits
+until they move or goes to the phone at 09:00, and a pet can release one. A sensor added during a
+hold is read at the next minute. Holds are evaluated
 every minute, and on any change of the night entity or of a held entry's satellite or presence
 sensor. Once a retry is armed, the ladder owns the entry, and a change in the house does not
 re-attempt it.

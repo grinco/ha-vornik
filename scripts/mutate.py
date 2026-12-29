@@ -260,6 +260,20 @@ MUTANTS = [
     ("client: no bound", C + "client.py", "asyncio.timeout(REQUEST_TIMEOUT)", "asyncio.timeout(None)"),
     ("client: token outside the bound", C + "client.py", "        try:\n            async with asyncio.timeout(REQUEST_TIMEOUT):", "        await self._token()\n        try:\n            async with asyncio.timeout(REQUEST_TIMEOUT):"),
     ("client: bound doubled", C + "client.py", "REQUEST_TIMEOUT = 15.0", "REQUEST_TIMEOUT = 30.0"),
+    # Presence without Magic Areas (#39).
+    ("presence: device's area not read", C + "work_manager.py", "            ents += [x for x in er.async_entries_for_device(entreg, dev.id) if x.area_id is None]\n", "            pass\n"),
+    ("presence: moved sensor counted", C + "work_manager.py", "er.async_entries_for_device(entreg, dev.id) if x.area_id is None]", "er.async_entries_for_device(entreg, dev.id)]"),
+    ("presence: any class counts", C + "work_manager.py", " if (x.device_class or x.original_device_class) in PRESENCE_CLASSES]", "]"),
+    ("presence: any domain counts", C + "work_manager.py", '[x for x in ents if x.domain == "binary_sensor"]', "ents"),
+    ("presence: user's class ignored", C + "work_manager.py", "(x.device_class or x.original_device_class)", "x.original_device_class"),
+    ("presence: occupancy dropped", C + "work_manager.py", '("occupancy", "presence", "motion")', '("presence", "motion")'),
+    ("presence: presence dropped", C + "work_manager.py", '("occupancy", "presence", "motion")', '("occupancy", "motion")'),
+    ("presence: motion dropped", C + "work_manager.py", '("occupancy", "presence", "motion")', '("occupancy", "presence")'),
+    ("presence: Magic Areas not first", C + "work_manager.py", "                return [ent.entity_id]\n", "                pass\n"),
+    ("presence: any on is not enough", C + "work_manager.py", 'return "on" if "on" in found else', 'return "on" if found == {"on"} else'),
+    ("presence: dead sensor hides a live one", C + "work_manager.py", 'else "off" if "off" in found else None', 'else "off" if found == {"off"} else None'),
+    ("presence: unknown read as empty", C + "work_manager.py", 'else "off" if "off" in found else None', 'else "off"'),
+    ("presence: sensors not watched", C + "work_manager.py", "{e.satellite, *self._presence_entities(e.area)}", "{e.satellite}"),
 ]
 
 

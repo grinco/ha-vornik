@@ -132,10 +132,11 @@ workflow's one text input. It has up to six tools:
 - At night a result headed for a room is held, unless the task finished within 15 minutes of the request. A held
   result is announced when night mode ends and someone is in the room, or sent to the phone at
   09:00 the next morning, or at once if the hold began before noon and 09:00 has passed.
-- **Announcing a held result needs the [Magic Areas](https://github.com/jseidl/magic-areas)
-  integration.** Its area state `binary_sensor` is the only way this integration knows that
-  someone is in the room. Without it, a held result always goes to the phone, when night mode
-  ends or at 09:00, whichever is first. Results that are not held do not need it.
+- **Announcing a held result needs a sensor in the satellite's area**: any `binary_sensor` with
+  device class occupancy, presence or motion. Someone is in the room when one of them is on. With
+  no such sensor, a held result goes to the phone when night mode ends or at 09:00, whichever is
+  first. If you use [Magic Areas](https://github.com/jseidl/magic-areas), its area sensor decides
+  instead. Results that are not held need no sensor.
 - A failed delivery is retried: three times in the room, then three times on the phone. Then a
   repair issue is raised.
 - If one phone gets a result and another does not, it counts as delivered. The phone that missed
