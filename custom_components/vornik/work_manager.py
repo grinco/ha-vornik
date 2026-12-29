@@ -76,6 +76,7 @@ MSG_PUSH_REFUSED = (
 # (VornikToolError), never for a network or proxy error. If Vornik ever moved that check after
 # creating the task, these refusals would leave a task with no entry.
 REFUSED_BEFORE_CREATE = "NOTIFY_REJECTED:"
+PRESENCE_CLASSES = ("occupancy", "presence", "motion")
 MSG_BAD_TIME = "give the time as a date and time between two minutes and seven days from now."
 MSG_TOO_MANY = f"{work.SCHEDULED_MAX} pieces of work are already waiting for their time."
 SCHEDULED_AS = "Scheduled: "
@@ -813,19 +814,26 @@ class WorkManager:
         state = self.hass.states.get(e.satellite) if e.satellite else None
         return state is not None and state.state != "unavailable"
 
-    def _presence_entity(self, area: str | None) -> str | None:
+    def _presence_entities(self, area: str | None) -> list[str]:
+        """The sensors that say whether someone is in the area (design §6.5): Magic Areas' own when
+        it is installed, else every occupancy, presence or motion sensor there."""
         if not area:
-            return None
-        for ent in er.async_entries_for_area(er.async_get(self.hass), area):
-            if (ent.platform == "magic_areas" and ent.domain == "binary_sensor"
-                    and ent.entity_id.endswith("_area_state")):
-                return ent.entity_id
-        return None
+            return []
+        entreg = er.async_get(self.hass)
+        ents = list(er.async_entries_for_area(entreg, area))
+        for dev in dr.async_entries_for_area(dr.async_get(self.hass), area):
+            # An entity without an area of its own is in its device's.
+            ents += [x for x in er.async_entries_for_device(entreg, dev.id) if x.area_id is None]
+        sensors = [x for x in ents if x.domain == "binary_sensor"]
+        for ent in sensors:
+            if ent.platform == "magic_areas" and ent.entity_id.endswith("_area_state"):
+                return [ent.entity_id]
+        return [x.entity_id for x in sensors if (x.device_class or x.original_device_class) in PRESENCE_CLASSES]
 
     def _presence(self, area: str | None) -> str | None:
-        ent = self._presence_entity(area)
-        state = self.hass.states.get(ent) if ent else None
-        return state.state if state else None
+        """on when any sensor is on; off when none is on and at least one is off; else None."""
+        found = {s.state for x in self._presence_entities(area) if (s := self.hass.states.get(x))}
+        return "on" if "on" in found else "off" if "off" in found else None
 
     async def _evaluate_hold(self, e: work.Entry) -> None:
         if e.state != work.HELD or e.retry_at is not None or e.run_ref in self._busy:
@@ -840,8 +848,10 @@ class WorkManager:
         # An entry without held_at (stored by 0.3.2) counts its hold from the request.
         stamp = e.held_at if e.held_at is not None else e.started
         held_at = dt_util.as_local(dt_util.utc_from_timestamp(stamp))
-        action = work.hold_decision(self._night(), self._presence(e.area), self._satellite_up(e), dt_util.now(), held_at)
-        _LOGGER.debug("work: %s hold decision %s (held at %s)", e.run_ref[:8], action, held_at.isoformat())
+        presence = self._presence(e.area)
+        action = work.hold_decision(self._night(), presence, self._satellite_up(e), dt_util.now(), held_at)
+        _LOGGER.debug("work: %s hold decision %s (held at %s, presence %s from %s)", e.run_ref[:8], action,
+                      held_at.isoformat(), presence, self._presence_entities(e.area))
         if action == "announce":
             await self._attempt(e)
         elif action == "phone":
@@ -854,7 +864,7 @@ class WorkManager:
         ids = {self.opts.get(CONF_NIGHT_ENTITY)}
         for e in self.entries.values():
             if e.state == work.HELD:
-                ids |= {e.satellite, self._presence_entity(e.area)}
+                ids |= {e.satellite, *self._presence_entities(e.area)}
         watched = frozenset(i for i in ids if i)
         if watched == self._watched:
             return
