@@ -58,7 +58,8 @@ memory** (next to *Assist*). Save.
 Try it: *"Remember that the bins go out on Thursday."* Then: *"When do the bins go out?"*
 
 Not working? Open *Settings → System → Repairs*. A Vornik entry there says what is wrong with
-the key.
+the key. If Vornik no longer accepts it (it was revoked, say), the entry asks you to paste a new
+one, or to sign in again if you used OAuth.
 
 ## Optional: let it do longer jobs
 
@@ -106,7 +107,7 @@ back by itself when it is ready. If nothing comes back, check *Settings → Syst
 
 **Vornik work** needs a key offered `delegate`, `status`, `result` and `catalog`, and no memory
 tools. An ordinary companion key sends your words as the prompt; a broker key sends them as the
-workflow's one text input. It has five tools:
+workflow's one text input. It has up to six tools:
 
 - **start_work**: starts a workflow with the request. A refusal (a device or workflow not
   allowed, the day's limit, no address for the push) begins "Not started:", so the assistant
@@ -116,6 +117,8 @@ workflow's one text input. It has five tools:
 - **send_result_to_phone**: sends the whole result to the phones.
 - **cancel_work**: stops a task that is still running ("cancel the flight search"). It is never
   delivered afterwards. Offered only when the key may cancel tasks in Vornik.
+- **answer_result**: passes on your answer to a result that asked a question. Offered only when
+  the option that opens the microphone is on (see *Options for work*).
 
 
 ### How results come back
@@ -126,9 +129,13 @@ workflow's one text input. It has five tools:
   removed from what is spoken or sent to a phone, and kept in what the assistant reads back.
 - Vornik pushes when a task ends; Home Assistant also reads each open task's status every 5
   minutes, in case a push is lost.
-- At night it is held, unless the task finished within 15 minutes of the request. A held
+- At night a result headed for a room is held, unless the task finished within 15 minutes of the request. A held
   result is announced when night mode ends and someone is in the room, or sent to the phone at
   09:00 the next morning, or at once if the hold began before noon and 09:00 has passed.
+- **Announcing a held result needs the [Magic Areas](https://github.com/jseidl/magic-areas)
+  integration.** Its area state `binary_sensor` is the only way this integration knows that
+  someone is in the room. Without it, a held result always goes to the phone, when night mode
+  ends or at 09:00, whichever is first. Results that are not held do not need it.
 - A failed delivery is retried: three times in the room, then three times on the phone. Then a
   repair issue is raised.
 - If one phone gets a result and another does not, it counts as delivered. The phone that missed
@@ -149,11 +156,43 @@ workflow's one text input. It has five tools:
 All are in the work entry's **Configure** dialog:
 
 - the night-mode alarm panel (`armed_night` holds results until morning);
+- the phones that get results and notices;
 - which satellites may start work (none listed: all);
 - which workflows the assistant may start (none listed: all);
 - which workflows are never spoken in a room;
 - the default workflow;
+- whether a result that asks a question opens the microphone for the answer (off). When such a
+  result has been spoken in a room, the satellite asks "What should I tell it?" and listens. Your
+  answer (up to 500 characters) starts new work on the same workflow, and counts toward the day's
+  limit. Answer within 10 minutes, at the same satellite. It needs a satellite that can start a
+  conversation, and a workflow that marks its result as a question;
+- where Vornik sends results: your internal or external address;
 - the most tasks started a day (20).
+
+### Start work from an automation
+
+The action `vornik.start_work` hands a request to Vornik from an automation or a script. It needs
+a work entry with **The assistant may start work** on.
+
+```yaml
+action: vornik.start_work
+data:
+  request: Check whether the pharmacy on the corner is open tonight
+  satellite: assist_satellite.satellite_1
+response_variable: work
+```
+
+| field | |
+|---|---|
+| `request` | the work, in words (up to 1000 characters) |
+| `workflow` | optional: a workflow the entry may start. Without it, the default |
+| `satellite` | optional: speak the result in this satellite's room. Without it, the result goes to the phones |
+| `config_entry_id` | the work entry; needed only when there are several |
+
+The response holds `started` (true or false) and `result` (the answer in words). A refusal, such as
+the day's limit, does not stop the automation. The list of satellites that may start work does not
+apply to the action. Do not build `request` from text that outsiders can
+write, such as a doorbell transcript: Vornik would take it as work.
 
 ### Details
 

@@ -245,6 +245,21 @@ MUTANTS = [
     ("renotice marked before told", C + "work_manager.py", "            if await self._phone(e.label, f\"The {e.label} is still waiting for you in Vornik.\"):",
      "            if await self._phone(e.label, f\"The {e.label} is still waiting for you in Vornik.\") or True:"),
     ("one bad entry stops the tick", C + "work_manager.py", "                await self._tick_entry(ref, e, now)\n            except Exception:", "                await self._tick_entry(ref, e, now)\n            except ZeroDivisionError:"),
+    # The HACS review of 0.4.0 (hacs/default#17385).
+    ("reauth: key shown", C + "config_flow.py", "type=selector.TextSelectorType.PASSWORD", "type=selector.TextSelectorType.TEXT"),
+    ("reauth: refused key retried", C + "__init__.py", "        raise ConfigEntryAuthFailed(f\"Vornik refused", "        raise ConfigEntryNotReady(f\"Vornik refused"),
+    ("reauth: refusal while running ignored", C + "client.py", "            if self._on_refused:\n", "            if False:\n"),
+    ("reauth: untried key stored", C + "config_flow.py", "            error, _ = await self._try_key(url, key)\n", "            error = None\n"),
+    ("reauth: another entry's key taken", C + "config_flow.py", "                self._async_abort_entries_match({CONF_URL: url, CONF_API_KEY: key})\n                return self._signed", "                return self._signed"),
+    ("reauth: OAuth makes a second entry", C + "config_flow.py", "        if self.source == SOURCE_REAUTH:", "        if False:"),
+    ("reauth: OAuth asked for a key", C + "config_flow.py", "        if CONF_API_KEY in entry_data:", "        if True:"),
+    ("reauth: loaded entry reloaded twice", C + "config_flow.py", "        if entry.update_listeners:", "        if False:"),
+    ("reauth: failed entry not reloaded", C + "config_flow.py", "        if entry.update_listeners:", "        if True:"),
+    ("client: web page escapes", C + "client.py", "        except ValueError as err:  # e.g. a proxy's web page", "        except ZeroDivisionError as err:"),
+    ("client: silence escapes", C + "client.py", "        except TimeoutError as err:", "        except ZeroDivisionError as err:"),
+    ("client: no bound", C + "client.py", "asyncio.timeout(REQUEST_TIMEOUT)", "asyncio.timeout(None)"),
+    ("client: token outside the bound", C + "client.py", "        try:\n            async with asyncio.timeout(REQUEST_TIMEOUT):", "        await self._token()\n        try:\n            async with asyncio.timeout(REQUEST_TIMEOUT):"),
+    ("client: bound doubled", C + "client.py", "REQUEST_TIMEOUT = 15.0", "REQUEST_TIMEOUT = 30.0"),
 ]
 
 
